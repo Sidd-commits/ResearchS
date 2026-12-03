@@ -8,8 +8,13 @@ from __future__ import annotations
 import os
 import sys
 import logging
+import threading
 
 logger = logging.getLogger("researchs.utils.env")
+
+# Shared lock across summarization and Q&A so concurrent requests never unload
+# or mutate a shared transformer singleton mid-inference.
+MODEL_INFERENCE_LOCK = threading.Lock()
 
 def is_constrained_environment() -> bool:
     """

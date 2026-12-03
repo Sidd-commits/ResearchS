@@ -22,6 +22,9 @@ if not logger.handlers:
     logging.basicConfig(level=logging.INFO)
 
 
+MAX_PDF_PAGES = 150
+
+
 class PDFPreprocessingError(Exception):
     """Custom exception raised when PDF extraction or preprocessing fails."""
     pass
@@ -74,7 +77,11 @@ class PDFService:
         full_text_parts: List[str] = []
 
         try:
-            for page_index in range(len(doc)):
+            if getattr(doc, "needs_pass", False):
+                raise PDFPreprocessingError("Encrypted or password-protected PDFs are not supported.")
+
+            page_limit = min(len(doc), MAX_PDF_PAGES)
+            for page_index in range(page_limit):
                 page = doc[page_index]
                 text = page.get_text("text") or ""
                 text_stripped = text.strip()
@@ -104,10 +111,13 @@ class PDFService:
         import pypdf  # type: ignore
 
         reader = pypdf.PdfReader(str(path))
+        if getattr(reader, "is_encrypted", False):
+            raise PDFPreprocessingError("Encrypted or password-protected PDFs are not supported.")
+
         page_records: List[Dict[str, Any]] = []
         full_text_parts: List[str] = []
 
-        for page_index, page in enumerate(reader.pages):
+        for page_index, page in enumerate(reader.pages[:MAX_PDF_PAGES]):
             text = page.extract_text() or ""
             text_stripped = text.strip()
 
@@ -207,8 +217,10 @@ class PDFService:
         - The overlap preserves narrative flow across chunk boundaries so
           summarizers and Q&A models do not lose context.
         """
-        target_size = chunk_size or self.default_chunk_chars
-        overlap = chunk_overlap or self.default_overlap_chars
+        target_size = max(200, chunk_size if chunk_size is not None else self.default_chunk_chars)
+        raw_overlap = chunk_overlap if chunk_overlap is not None else self.default_overlap_chars
+        # Ensure overlap is strictly smaller than target_size so chunks always advance
+        overlap = max(0, min(raw_overlap, target_size // 2))
 
         if not text:
             return []

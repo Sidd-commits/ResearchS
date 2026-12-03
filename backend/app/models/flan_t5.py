@@ -84,6 +84,7 @@ class FlanT5Summarizer:
         self.model = None
         self.tokenizer = None
         self._is_loaded = False
+        self._use_fallback = False
         gc.collect()
         try:
             import torch

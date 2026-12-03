@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import logging
 import os
-import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -21,13 +20,14 @@ from app.models.bart import bart_summarizer
 from app.models.flan_t5 import flan_t5_summarizer
 from app.models.long_t5 import long_t5_summarizer
 from app.services.pdf_service import pdf_service
+from app.utils.env_utils import MODEL_INFERENCE_LOCK
 
 logger = logging.getLogger("researchs.services.summarization")
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent.parent / "uploads"
 
-# Global GPU lock to prevent concurrent VRAM contention or race conditions
-_INFERENCE_LOCK = threading.Lock()
+# Alias shared lock to prevent concurrent VRAM contention or singleton unload races
+_INFERENCE_LOCK = MODEL_INFERENCE_LOCK
 
 
 class SummarizationService:

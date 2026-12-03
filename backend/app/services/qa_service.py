@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 import os
-import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -19,14 +18,14 @@ from sklearn.metrics.pairwise import cosine_similarity
 
 from app.models.flan_t5 import flan_t5_summarizer
 from app.services.pdf_service import pdf_service
-from app.utils.env_utils import is_constrained_environment
+from app.utils.env_utils import is_constrained_environment, MODEL_INFERENCE_LOCK
 
 logger = logging.getLogger("researchs.services.qa")
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent.parent / "uploads"
 
-# Global GPU lock for thread-safe sequential memory management
-_QA_LOCK = threading.Lock()
+# Shared GPU lock preventing race conditions with summarization_service on flan_t5_summarizer
+_QA_LOCK = MODEL_INFERENCE_LOCK
 
 
 class QAService:
