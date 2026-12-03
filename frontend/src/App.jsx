@@ -26,7 +26,22 @@ import {
   BookOpen,
 } from "lucide-react";
 
-const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/+$/, "");
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 90000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err.name === "AbortError") {
+      throw new Error("Request timed out. The server may be waking up—please try again.", { cause: err });
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function App() {
   const [searchQuery, setSearchQuery] = useState("");
@@ -64,47 +79,71 @@ function App() {
   const [chatInput, setChatInput] = useState("");
   const [chatMessages, setChatMessages] = useState([]);
   const messageIdRef = useRef(1);
+  const toastTimerRef = useRef(null);
+  const copiedTimerRef = useRef(null);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState("");
 
   // Toast notification state
   const [toastMessage, setToastMessage] = useState("");
-  const [backendStatus, setBackendStatus] = useState("System Online ✦ AI Engine Active");
+  const [backendStatus, setBackendStatus] = useState("Connecting to Research Engine...");
+  const [isBackendOnline, setIsBackendOnline] = useState(false);
+
+  const pingBackendHealth = async () => {
+    try {
+      const res = await fetchWithTimeout(`${API_BASE}/health`, {}, 8000);
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data?.status === "healthy") {
+        setBackendStatus("System Online ✦ AI Engine Active");
+        setIsBackendOnline(true);
+        return true;
+      }
+    } catch {
+      // handled by caller
+    }
+    setBackendStatus("Connecting to Research Engine...");
+    setIsBackendOnline(false);
+    return false;
+  };
 
   useEffect(() => {
     document.title = "ResearchS — AI-Powered Academic Research Assistant";
     let isMounted = true;
     let pollTimer = null;
 
-    const checkHealth = () => {
-      fetch(`${API_BASE}/health`)
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (isMounted && data) {
-            setBackendStatus("System Online ✦ AI Engine Active");
-            if (pollTimer) {
-              clearInterval(pollTimer);
-              pollTimer = null;
-            }
+    const checkHealth = async () => {
+      try {
+        const res = await fetchWithTimeout(`${API_BASE}/health`, {}, 8000);
+        const data = res.ok ? await res.json() : null;
+        if (isMounted && data?.status === "healthy") {
+          setBackendStatus("System Online ✦ AI Engine Active");
+          setIsBackendOnline(true);
+          if (pollTimer) {
+            clearInterval(pollTimer);
+            pollTimer = null;
           }
-        })
-        .catch(() => {
-          if (isMounted) {
-            setBackendStatus("Connecting to Research Engine...");
-            if (!pollTimer) {
-              pollTimer = setInterval(checkHealth, 6000);
-            }
-          }
-        });
+          return;
+        }
+      } catch {
+        // retry on interval while waking up
+      }
+      if (isMounted) {
+        setBackendStatus("Connecting to Research Engine...");
+        setIsBackendOnline(false);
+        if (!pollTimer) {
+          pollTimer = setInterval(checkHealth, 6000);
+        }
+      }
     };
 
     checkHealth();
 
     return () => {
       isMounted = false;
-      if (pollTimer) {
-        clearInterval(pollTimer);
-      }
+      if (pollTimer) clearInterval(pollTimer);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
     };
   }, []);
 
@@ -116,22 +155,24 @@ function App() {
   }, [chatMessages, chatLoading, activeToolMode]);
 
   const showToast = (msg) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(""), 2500);
+    toastTimerRef.current = setTimeout(() => setToastMessage(""), 2500);
   };
 
   const handleCopyText = (text, label, id = null) => {
     if (!text) return;
     if (id) {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
       setCopiedId(id);
-      setTimeout(() => setCopiedId(null), 2000);
+      copiedTimerRef.current = setTimeout(() => setCopiedId(null), 2000);
     }
     if (navigator?.clipboard?.writeText) {
       navigator.clipboard.writeText(text)
         .then(() => showToast(`✓ ${label} copied to clipboard!`))
-        .catch(() => showToast(`✓ ${label} copied!`));
+        .catch(() => showToast(`Unable to access clipboard.`));
     } else {
-      showToast(`✓ ${label} copied!`);
+      showToast("Clipboard API unavailable in this browser.");
     }
   };
 
@@ -143,7 +184,7 @@ function App() {
     setUploadLoading(true);
     setUploadError("");
     try {
-      const response = await fetch(`${API_BASE}/sample-paper`);
+      const response = await fetchWithTimeout(`${API_BASE}/sample-paper`, {}, 20000);
       if (!response.ok) {
         throw new Error("Could not load sample research paper from server.");
       }
@@ -160,8 +201,9 @@ function App() {
 
   // 1. Real arXiv Search Handler
   const handleSearch = async () => {
-    if (!searchQuery.trim()) {
-      alert("Please enter a research topic or paper title (e.g. 'Transformers', 'Attention').");
+    const cleaned = searchQuery.trim();
+    if (cleaned.length < 2) {
+      setArxivError("Please enter at least 2 characters to search arXiv (e.g. 'Transformers').");
       searchInputRef.current?.focus();
       return;
     }
@@ -171,11 +213,14 @@ function App() {
     setArxivResults([]);
 
     try {
-      const response = await fetch(
-        `${API_BASE}/search-arxiv?query=${encodeURIComponent(searchQuery.trim())}`
+      const response = await fetchWithTimeout(
+        `${API_BASE}/search-arxiv?query=${encodeURIComponent(cleaned)}`,
+        {},
+        20000
       );
       if (!response.ok) {
-        throw new Error("Failed to fetch research papers from arXiv.");
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.detail || "Failed to fetch research papers from arXiv.");
       }
       const data = await response.json();
       setArxivResults(data.papers || []);
@@ -194,7 +239,7 @@ function App() {
     showToast(`Importing paper: "${paper.title.slice(0, 32)}..."`);
 
     try {
-      const response = await fetch(`${API_BASE}/import-arxiv-paper`, {
+      const response = await fetchWithTimeout(`${API_BASE}/import-arxiv-paper`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -204,7 +249,7 @@ function App() {
           published: paper.published,
           arxiv_id: paper.arxiv_id,
         }),
-      });
+      }, 30000);
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
@@ -215,17 +260,20 @@ function App() {
       setUploadedPaper(importedPaper);
       setModelComparisonResult(null);
       setSingleSummaryResult(null);
+      setChatMessages([]);
+      setChatError("");
       setActiveToolMode(mode);
 
       setTimeout(() => {
         workspaceRef.current?.scrollIntoView({ behavior: "smooth" });
       }, 120);
 
-      // Immediately execute the selected mode on this imported paper!
       if (mode === "compare") {
         await runComparisonOnFilename(importedPaper.saved_filename);
-      } else {
+      } else if (mode === "single") {
         await runSingleSummaryOnFilename(importedPaper.saved_filename, singleModel);
+      } else {
+        showToast("Paper ready for Q&A chat!");
       }
     } catch (err) {
       setUploadError(err.message || "Failed to process arXiv paper.");
@@ -240,6 +288,8 @@ function App() {
       const data = await ensurePaperLoaded();
       setModelComparisonResult(null);
       setSingleSummaryResult(null);
+      setChatMessages([]);
+      setChatError("");
       showToast("Demo paper loaded (scientific_embeddings.pdf)");
       setTimeout(() => {
         workspaceRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -259,20 +309,34 @@ function App() {
       return;
     }
 
+    if (file.size === 0) {
+      setUploadError("Selected PDF file is empty (0 bytes).");
+      setUploadedPaper(null);
+      return;
+    }
+
+    if (file.size > 25 * 1024 * 1024) {
+      setUploadError("PDF exceeds the 25MB maximum upload limit.");
+      setUploadedPaper(null);
+      return;
+    }
+
     setUploadLoading(true);
     setUploadError("");
     setUploadedPaper(null);
     setModelComparisonResult(null);
     setSingleSummaryResult(null);
+    setChatMessages([]);
+    setChatError("");
 
     const formData = new FormData();
     formData.append("file", file);
 
     try {
-      const response = await fetch(`${API_BASE}/upload-pdf`, {
+      const response = await fetchWithTimeout(`${API_BASE}/upload-pdf`, {
         method: "POST",
         body: formData,
-      });
+      }, 45000);
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
@@ -328,9 +392,10 @@ function App() {
     setModelSummarizing(true);
     setSummaryError("");
     try {
-      const response = await fetch(
-        `${API_BASE}/papers/${filename}/compare?max_length=160&min_length=40`,
-        { method: "POST" }
+      const response = await fetchWithTimeout(
+        `${API_BASE}/papers/${encodeURIComponent(filename)}/compare?max_length=160&min_length=40`,
+        { method: "POST" },
+        120000
       );
 
       if (!response.ok) {
@@ -353,9 +418,10 @@ function App() {
     setSingleSummarizing(true);
     setSingleSummaryError("");
     try {
-      const response = await fetch(
-        `${API_BASE}/papers/${filename}/summarize?model_type=${modelType}&max_length=160&min_length=40`,
-        { method: "POST" }
+      const response = await fetchWithTimeout(
+        `${API_BASE}/papers/${encodeURIComponent(filename)}/summarize?model_type=${encodeURIComponent(modelType)}&max_length=160&min_length=40`,
+        { method: "POST" },
+        90000
       );
 
       if (!response.ok) {
@@ -467,13 +533,14 @@ function App() {
     setChatError("");
 
     try {
-      const response = await fetch(
+      const response = await fetchWithTimeout(
         `${API_BASE}/papers/${encodeURIComponent(paper.saved_filename)}/chat`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ question: query, top_k: 3 }),
-        }
+        },
+        90000
       );
 
       if (!response.ok) {
@@ -555,8 +622,17 @@ function App() {
           </a>
         </div>
 
-        <button className="status-button" id="system-status-badge" aria-label="System status">
-          <span className="status-dot"></span>
+        <button
+          className={`status-button ${isBackendOnline ? "online" : "connecting"}`}
+          id="system-status-badge"
+          aria-label="System status"
+          onClick={async () => {
+            const ok = await pingBackendHealth();
+            showToast(ok ? "✓ Backend API healthy" : "Waking backend server...");
+          }}
+          title="Click to verify backend connection"
+        >
+          <span className={`status-dot ${isBackendOnline ? "online" : "connecting"}`}></span>
           {backendStatus}
         </button>
       </nav>
@@ -790,6 +866,8 @@ function App() {
                     setShowPreprocessedDetails(false);
                     setModelComparisonResult(null);
                     setSingleSummaryResult(null);
+                    setChatMessages([]);
+                    setChatError("");
                   }}
                   title="Remove paper"
                 >
@@ -1071,8 +1149,8 @@ function App() {
 
                           {/* Agreement & Meta Footer */}
                           <div className="comparison-footer">
-                            <span>Agreement FLAN-T5 ↔ BART: <strong>{modelComparisonResult.comparison.cross_model_agreement_rouge1_f1 || "0.4762"}</strong></span>
-                            <span>Agreement BART ↔ LongT5: <strong>{modelComparisonResult.comparison.cross_model_agreement_bart_longt5_rouge1_f1 || "0.4520"}</strong></span>
+                            <span>Agreement FLAN-T5 ↔ BART: <strong>{modelComparisonResult.comparison.cross_model_agreement_rouge1_f1 ?? "—"}</strong></span>
+                            <span>Agreement BART ↔ LongT5: <strong>{modelComparisonResult.comparison.cross_model_agreement_bart_longt5_rouge1_f1 ?? "—"}</strong></span>
                             <span>Source Words Analyzed: <strong>{modelComparisonResult.source_word_count}</strong></span>
                           </div>
                         </div>
@@ -1275,8 +1353,8 @@ function App() {
                               </p>
                             </div>
                           ) : (
-                            chatMessages.map((msg, index) => (
-                              <div key={index} className={`chat-message-row ${msg.role}`}>
+                            chatMessages.map((msg) => (
+                              <div key={msg.id} className={`chat-message-row ${msg.role}`}>
                                 <div className="chat-avatar">
                                   {msg.role === "user" ? <User size={15} /> : <Zap size={15} />}
                                 </div>
@@ -1296,10 +1374,10 @@ function App() {
                                   {msg.role === "assistant" && (
                                     <div className="chat-bubble-footer">
                                       <button
-                                        className={`chat-copy-btn ${copiedId === `chat-${index}` ? "copied" : ""}`}
-                                        onClick={() => handleCopyText(msg.text, "Answer", `chat-${index}`)}
+                                        className={`chat-copy-btn ${copiedId === `chat-${msg.id}` ? "copied" : ""}`}
+                                        onClick={() => handleCopyText(msg.text, "Answer", `chat-${msg.id}`)}
                                       >
-                                        {copiedId === `chat-${index}` ? <><Check size={12} /> Copied</> : <><Copy size={12} /> Copy</>}
+                                        {copiedId === `chat-${msg.id}` ? <><Check size={12} /> Copied</> : <><Copy size={12} /> Copy</>}
                                       </button>
 
                                       {msg.referenced_chunks && msg.referenced_chunks.length > 0 && (

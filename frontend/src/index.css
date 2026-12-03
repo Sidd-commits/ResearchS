@@ -141,6 +141,17 @@ a {
   box-shadow: 0 0 10px #4ed684;
 }
 
+.status-button.connecting {
+  border-color: rgba(251, 191, 36, 0.25);
+  background: rgba(251, 191, 36, 0.08);
+  color: #fde68a;
+}
+
+.status-dot.connecting {
+  background: #fbbf24;
+  box-shadow: 0 0 10px #fbbf24;
+}
+
 /* ================= HERO ================= */
 
 .hero {
