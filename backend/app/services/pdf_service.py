@@ -11,6 +11,7 @@ Handles:
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 import re
@@ -52,7 +53,7 @@ class PDFService:
         """
         path = Path(pdf_path)
         if not path.exists():
-            raise PDFPreprocessingError(f"PDF file not found at: {path}")
+            raise PDFPreprocessingError(f"PDF file not found: {path.name}")
 
         try:
             return self._extract_with_pymupdf(path)
@@ -72,7 +73,8 @@ class PDFService:
     def _extract_with_pymupdf(self, path: Path) -> Dict[str, Any]:
         import pymupdf  # type: ignore
 
-        doc = pymupdf.open(str(path))
+        pdf_bytes = path.read_bytes()
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
         page_records: List[Dict[str, Any]] = []
         full_text_parts: List[str] = []
 
@@ -110,7 +112,8 @@ class PDFService:
     def _extract_with_pypdf(self, path: Path) -> Dict[str, Any]:
         import pypdf  # type: ignore
 
-        reader = pypdf.PdfReader(str(path))
+        pdf_stream = io.BytesIO(path.read_bytes())
+        reader = pypdf.PdfReader(pdf_stream)
         if getattr(reader, "is_encrypted", False):
             raise PDFPreprocessingError("Encrypted or password-protected PDFs are not supported.")
 

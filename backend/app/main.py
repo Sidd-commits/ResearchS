@@ -1,7 +1,6 @@
 import logging
 import os
 import re
-import shutil
 import time
 import uuid
 from pathlib import Path
@@ -20,19 +19,23 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Enable CORS for React frontend (Vite) — supports both local dev and production
-_frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
-_allowed_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
-if _frontend_url:
-    _allowed_origins.append(_frontend_url)
+# Enable CORS for React frontend (Vite) — explicit origin allowlist for dev and Render production
+_allowed_origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "https://researchs-frontend.onrender.com",
+]
+for _origin in os.getenv("FRONTEND_URL", "").split(","):
+    _clean_origin = _origin.strip().rstrip("/")
+    if _clean_origin and _clean_origin not in _allowed_origins:
+        _allowed_origins.append(_clean_origin)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed_origins,
-    allow_origin_regex=r"https://.*\.onrender\.com",
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "HEAD", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept", "Origin"],
 )
 
 # Security Headers Middleware (Cloudflare & OWASP Aligned)
@@ -119,9 +122,15 @@ async def upload_pdf(
 ):
     """
     Step 16 & 17 & 18:
-    Uploads a research PDF, validates it, stores it, extracts raw text,
+    Uploads a research PDF, validates it via bounded streaming, stores it, extracts raw text,
     cleans academic noise, and performs sentence-aware chunking.
     """
+    if (chunk_overlap or 0) >= (chunk_size or 1200):
+        raise HTTPException(
+            status_code=400,
+            detail="chunk_overlap must be strictly smaller than chunk_size."
+        )
+
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(
             status_code=400,
@@ -129,46 +138,59 @@ async def upload_pdf(
         )
 
     original_filename = os.path.basename(file.filename)
-    safe_stored_name = f"{uuid.uuid4().hex[:8]}_{original_filename}"
+    stem = os.path.splitext(original_filename)[0]
+    safe_slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", stem).strip("._-")[:60] or "paper"
+    safe_stored_name = f"{uuid.uuid4().hex[:8]}_{safe_slug}.pdf"
     file_path = UPLOAD_DIR / safe_stored_name
 
+    MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB limit
+    STREAM_CHUNK = 64 * 1024
+    file_size = 0
+
     try:
+        header_buf = b""
+        header_checked = False
         with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-        
-        file_size = file_path.stat().st_size
+            while True:
+                chunk = await file.read(STREAM_CHUNK)
+                if not chunk:
+                    break
+                file_size += len(chunk)
+                if file_size > MAX_FILE_SIZE:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"File exceeds maximum allowed limit of 25MB."
+                    )
+                if not header_checked:
+                    header_buf += chunk
+                    if len(header_buf) >= 5:
+                        if not header_buf.startswith(b"%PDF-"):
+                            raise HTTPException(
+                                status_code=400,
+                                detail="Invalid file content. The file does not have a valid PDF header (%PDF-)."
+                            )
+                        header_checked = True
+                buffer.write(chunk)
 
         if file_size == 0:
-            file_path.unlink(missing_ok=True)
             raise HTTPException(
                 status_code=400,
                 detail="Uploaded file is empty (0 bytes). Please upload a valid PDF document."
             )
-
-        MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB limit
-        if file_size > MAX_FILE_SIZE:
-            file_path.unlink(missing_ok=True)
+        if not header_checked:
             raise HTTPException(
                 status_code=400,
-                detail=f"File exceeds maximum allowed limit of 25MB (uploaded: {round(file_size / (1024*1024), 1)}MB)."
+                detail="Invalid file content. File is too small to be a valid PDF document."
             )
-
-        # Validate PDF magic bytes (%PDF-)
-        with open(file_path, "rb") as check_f:
-            header = check_f.read(5)
-            if header != b"%PDF-":
-                file_path.unlink(missing_ok=True)
-                raise HTTPException(
-                    status_code=400,
-                    detail="Invalid file content. The file does not have a valid PDF header (%PDF-)."
-                )
     except HTTPException:
-        raise
-    except Exception as exc:
         file_path.unlink(missing_ok=True)
+        raise
+    except Exception:
+        file_path.unlink(missing_ok=True)
+        logger.exception("Unexpected error while saving uploaded PDF")
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to save uploaded PDF: {str(exc)}"
+            detail="Failed to save uploaded PDF."
         )
     finally:
         await file.close()
@@ -181,13 +203,9 @@ async def upload_pdf(
             chunk_overlap=chunk_overlap,
         )
     except PDFPreprocessingError as err:
+        file_path.unlink(missing_ok=True)
         logger.warning(f"Preprocessing error on {safe_stored_name}: {err}")
-        preprocessing = {
-            "status": "error",
-            "message": str(err),
-            "page_count": 0,
-            "chunks": [],
-        }
+        raise HTTPException(status_code=422, detail=str(err))
 
     prune_old_uploads()
 
@@ -211,6 +229,8 @@ def get_paper_preprocessing(
     Re-runs or inspects text extraction, cleaning, and chunking with custom parameters.
     """
     clean_name = validate_saved_filename(saved_filename)
+    if (chunk_overlap or 0) >= (chunk_size or 1200):
+        raise HTTPException(status_code=400, detail="chunk_overlap must be strictly smaller than chunk_size.")
     file_path = UPLOAD_DIR / clean_name
 
     try:
@@ -220,8 +240,11 @@ def get_paper_preprocessing(
             chunk_overlap=chunk_overlap,
         )
         return result
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Preprocessing failed: {str(exc)}")
+    except PDFPreprocessingError as err:
+        raise HTTPException(status_code=422, detail=str(err))
+    except Exception:
+        logger.exception(f"Preprocessing failed for {clean_name}")
+        raise HTTPException(status_code=500, detail="PDF preprocessing failed.")
 
 @app.get("/uploads")
 def list_uploaded_papers():
@@ -308,9 +331,9 @@ def search_arxiv(query: str = Query(..., min_length=2, max_length=200)):
                 published = entry.find("atom:published", ns)
                 id_elem = entry.find("atom:id", ns)
                 authors = [
-                    a.find("atom:name", ns).text
+                    name_el.text.strip()
                     for a in entry.findall("atom:author", ns)
-                    if a.find("atom:name", ns) is not None
+                    if (name_el := a.find("atom:name", ns)) is not None and name_el.text
                 ]
 
                 papers.append({
@@ -356,14 +379,18 @@ def search_arxiv(query: str = Query(..., min_length=2, max_length=200)):
             "arxiv_id": "2112.07916",
         },
     ]
-    # Filter or return curated
-    return {"query": query, "papers": curated_papers, "count": len(curated_papers), "cached": True}
+    terms = [t for t in query.lower().split() if len(t) > 2]
+    matched = [
+        p for p in curated_papers
+        if any(t in p["title"].lower() or t in p["summary"].lower() for t in terms)
+    ] or curated_papers
+    return {"query": query, "papers": matched, "count": len(matched), "cached": True}
 
 
 class ArxivImportRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=500)
     summary: str = Field(..., min_length=1, max_length=25000)
-    authors: Optional[List[str]] = Field(default_factory=list)
+    authors: Optional[List[str]] = Field(default_factory=list, max_length=25)
     published: Optional[str] = Field(default="", max_length=100)
     arxiv_id: Optional[str] = Field(default="", max_length=100)
 
@@ -383,26 +410,30 @@ def import_arxiv_paper(req: ArxivImportRequest):
     file_path = UPLOAD_DIR / safe_stored_name
 
     doc = pymupdf.open()
-    page = doc.new_page(width=595, height=842)
+    try:
+        page = doc.new_page(width=595, height=842)
 
-    page.insert_text((50, 45), f"arXiv Pre-print: {req.arxiv_id or 'arXiv.org'}", fontsize=9, color=(0.4, 0.4, 0.5))
+        page.insert_text((50, 45), f"arXiv Pre-print: {req.arxiv_id or 'arXiv.org'}", fontsize=9, color=(0.4, 0.4, 0.5))
 
-    rect_title = pymupdf.Rect(50, 65, 545, 140)
-    page.insert_textbox(rect_title, req.title, fontsize=15, fontname="helv", color=(0.1, 0.1, 0.15))
+        rect_title = pymupdf.Rect(50, 65, 545, 140)
+        page.insert_textbox(rect_title, req.title, fontsize=15, fontname="helv", color=(0.1, 0.1, 0.15))
 
-    authors_str = ", ".join(req.authors) if req.authors else "Anonymous"
-    pub_str = f"Authors: {authors_str}  |  Published: {req.published or 'Recent'}"
-    page.insert_text((50, 150), pub_str, fontsize=9.5, color=(0.3, 0.3, 0.4))
+        safe_authors = [a[:120] for a in (req.authors or []) if a]
+        authors_str = ", ".join(safe_authors) if safe_authors else "Anonymous"
+        pub_str = f"Authors: {authors_str}  |  Published: {req.published or 'Recent'}"
+        page.insert_text((50, 150), pub_str, fontsize=9.5, color=(0.3, 0.3, 0.4))
 
-    page.insert_text((50, 185), "Abstract & Key Methodology:", fontsize=12, fontname="helv", color=(0.15, 0.15, 0.2))
+        page.insert_text((50, 185), "Abstract & Key Methodology:", fontsize=12, fontname="helv", color=(0.15, 0.15, 0.2))
 
-    rect_abstract = pymupdf.Rect(50, 205, 545, 780)
-    page.insert_textbox(rect_abstract, req.summary, fontsize=10.5, fontname="helv", color=(0.2, 0.2, 0.25))
+        rect_abstract = pymupdf.Rect(50, 205, 545, 780)
+        page.insert_textbox(rect_abstract, req.summary, fontsize=10.5, fontname="helv", color=(0.2, 0.2, 0.25))
 
-    doc.save(str(file_path))
-    doc.close()
+        doc.save(str(file_path))
+    finally:
+        doc.close()
 
     preprocessing = pdf_service.process_pdf(file_path)
+    prune_old_uploads()
 
     return {
         "message": f"arXiv paper '{req.title}' successfully imported and preprocessed.",
@@ -441,8 +472,9 @@ def chat_with_paper(saved_filename: str, req: ChatRequest):
         raise HTTPException(status_code=404, detail=str(err))
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Question answering failed: {str(exc)}")
+    except Exception:
+        logger.exception(f"Question answering failed for {clean_name}")
+        raise HTTPException(status_code=500, detail="Question answering failed.")
 
 
 @app.post("/papers/{saved_filename}/summarize")
@@ -475,8 +507,9 @@ def summarize_paper(
         raise HTTPException(status_code=404, detail=str(err))
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Summarization failed: {str(exc)}")
+    except Exception:
+        logger.exception(f"Summarization failed for {clean_name}")
+        raise HTTPException(status_code=500, detail="Summarization failed.")
 
 @app.post("/papers/{saved_filename}/compare")
 def compare_models(
@@ -505,15 +538,16 @@ def compare_models(
         raise HTTPException(status_code=404, detail=str(err))
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Model comparison failed: {str(exc)}")
+    except Exception:
+        logger.exception(f"Model comparison failed for {clean_name}")
+        raise HTTPException(status_code=500, detail="Model comparison failed.")
 
 @app.get("/best-model")
 def get_best_model_artifact():
     """
     Returns metadata about the serialized 'best_model.pkl' benchmark artifact.
     """
-    import pickle
+    from app.evaluation.model_evaluator import model_evaluator
     pkl_path = BASE_DIR / "best_model.pkl"
     if not pkl_path.exists():
         raise HTTPException(
@@ -522,10 +556,10 @@ def get_best_model_artifact():
         )
 
     try:
-        with open(pkl_path, "rb") as f:
-            data = pickle.load(f)
-        return {"status": "success", "artifact_path": str(pkl_path), "metadata": data}
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Failed to read best_model.pkl: {str(exc)}")
+        data = model_evaluator.load_best_model_pickle(pkl_path)
+        return {"status": "success", "artifact_path": pkl_path.name, "metadata": data}
+    except Exception:
+        logger.exception("Failed to safely deserialize best_model.pkl")
+        raise HTTPException(status_code=500, detail="Failed to read best_model.pkl.")
 
 

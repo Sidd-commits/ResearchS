@@ -14,6 +14,7 @@ Serializes the best model's configuration, parameters, and evaluation benchmark 
 from __future__ import annotations
 
 import logging
+import os
 import pickle
 import time
 from pathlib import Path
@@ -176,11 +177,26 @@ class ModelEvaluator:
             "export_note": "Serialized best transformer model checkpoint artifact for ResearchS NLP project.",
         }
 
-        with open(target_path, "wb") as f:
+        tmp_path = target_path.with_suffix(".pkl.tmp")
+        with open(tmp_path, "wb") as f:
             pickle.dump(export_data, f)
+        os.replace(tmp_path, target_path)
 
         logger.info(f"Exported best model artifact to: {target_path}")
         return str(target_path)
+
+    def load_best_model_pickle(self, pkl_path: str | Path) -> Dict[str, Any]:
+        """Safely loads serialized best_model.pkl metadata, blocking arbitrary class instantiation."""
+
+        class _RestrictedUnpickler(pickle.Unpickler):
+            def find_class(self, module: str, name: str):
+                raise pickle.UnpicklingError(f"Blocked unsafe pickle global: {module}.{name}")
+
+        with open(pkl_path, "rb") as f:
+            data = _RestrictedUnpickler(f).load()
+        if not isinstance(data, dict):
+            raise ValueError("Invalid best_model.pkl artifact payload.")
+        return data
 
 
 # Singleton instance
