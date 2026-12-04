@@ -1306,7 +1306,7 @@ function App() {
                             <span className="chat-icon"><MessageSquare size={18} className="text-indigo-400" /></span>
                             <div>
                               <h4>Research Paper Assistant (Context-Aware Q&A)</h4>
-                              <span className="model-arch-badge">TF-IDF Chunk Retrieval + Google FLAN-T5 (RAG)</span>
+                              <span className="model-arch-badge">TF-IDF Chunk Retrieval + Meta BART (RAG)</span>
                             </div>
                           </div>
                           <div className="chat-header-actions">
@@ -1352,7 +1352,7 @@ function App() {
                               <Bot size={40} className="chat-empty-icon text-indigo-400" />
                               <h4>Ask anything about {uploadedPaper.filename}</h4>
                               <p>
-                                Questions are answered with evidence directly retrieved from the paper's sentence-aware chunks using instruction-tuned Google FLAN-T5.
+                                Questions are answered with evidence directly retrieved from the paper's sentence-aware chunks using Meta BART (facebook/bart-large-cnn).
                               </p>
                             </div>
                           ) : (
@@ -1418,7 +1418,7 @@ function App() {
                                   <span></span>
                                   <span></span>
                                 </div>
-                                <span className="typing-text">Retrieving relevant chunks & generating answer with FLAN-T5...</span>
+                                <span className="typing-text">Retrieving relevant chunks & generating answer with Meta BART...</span>
                               </div>
                             </div>
                           )}

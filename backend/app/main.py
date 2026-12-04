@@ -456,7 +456,7 @@ def chat_with_paper(saved_filename: str, req: ChatRequest):
     """
     Step 26: PDF-Based Interactive Research Paper Chatbot (Q&A).
     Retrieves context-relevant chunks via TF-IDF and generates
-    grounded answers using Google FLAN-T5.
+    grounded answers using Meta BART (facebook/bart-large-cnn).
     """
     clean_name = validate_saved_filename(saved_filename)
     from app.services.qa_service import qa_service

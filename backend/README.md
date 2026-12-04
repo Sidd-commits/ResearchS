@@ -34,7 +34,7 @@ backend/
 │   ├── services/
 │   │   ├── __init__.py
 │   │   ├── pdf_service.py           # PyMuPDF text extraction, cleaning, and chunking
-│   │   ├── qa_service.py            # TF-IDF sparse retrieval & grounded FLAN-T5 chatbot
+│   │   ├── qa_service.py            # TF-IDF sparse retrieval & grounded Meta BART chatbot
 │   │   └── summarization_service.py # Multi-model pipeline orchestration
 │   ├── utils/
 │   │   ├── __init__.py

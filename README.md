@@ -46,7 +46,7 @@ The application is deployed and actively running on **Render Cloud Infrastructur
   * Automated model selection and artifact serialization (`backend/best_model.pkl`).
 * **Citation-Grounded RAG Chatbot**:
   * Context-aware Question Answering over uploaded paper chunks.
-  * TF-IDF sparse similarity scoring paired with zero-shot synthesis via Google FLAN-T5.
+  * TF-IDF sparse similarity scoring paired with abstractive synthesis via Meta BART (`facebook/bart-large-cnn`).
   * Transparent citation tracking showing retrieved chunk snippets, chunk indices, and similarity confidence scores.
 * **Dual-Environment Architecture (Cloud vs. Localhost)**:
   * Automatically detects constrained cloud environments (Render Free Tier 512MB RAM ceiling) to eliminate Out-Of-Memory (OOM) SIGKILL failures.
@@ -134,7 +134,7 @@ ResearchS/
 │   │   ├── services/
 │   │   │   ├── __init__.py
 │   │   │   ├── pdf_service.py         # PyMuPDF extraction, cleaning, and chunking
-│   │   │   ├── qa_service.py          # TF-IDF RAG retrieval & FLAN-T5 Chatbot
+│   │   │   ├── qa_service.py          # TF-IDF RAG retrieval & Meta BART Chatbot
 │   │   │   └── summarization_service.py # Multi-model pipeline orchestration
 │   │   ├── utils/
 │   │   │   ├── __init__.py
