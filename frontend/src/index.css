@@ -321,6 +321,8 @@ a {
 
 .hero-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 14px;
   margin-top: 20px;
 }
@@ -351,6 +353,10 @@ a {
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.03);
   color: #d7d7df;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
 }
 
 .secondary-button:hover {
@@ -510,6 +516,16 @@ a {
 }
 
 /* ================= RESPONSIVE ================= */
+
+@media (max-width: 1024px) {
+  .navbar {
+    padding: 0 24px;
+  }
+
+  .nav-links {
+    display: none;
+  }
+}
 
 @media (max-width: 950px) {
   .feature-grid {
@@ -1228,6 +1244,9 @@ a {
   border: none;
   color: #94a3b8;
   font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .arxiv-cards-grid {
@@ -1271,11 +1290,15 @@ a {
 
 .arxiv-card-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-top: 8px;
 }
 
 .arxiv-load-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   background: rgba(124, 92, 255, 0.18);
   border: 1px solid rgba(124, 92, 255, 0.4);
   color: #c4b5fd;
@@ -1293,6 +1316,9 @@ a {
 }
 
 .arxiv-summary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   background: rgba(56, 189, 248, 0.15);
   border: 1px solid rgba(56, 189, 248, 0.35);
   color: #7dd3fc;
@@ -1313,6 +1339,7 @@ a {
 
 .tool-tabs-container {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-top: 20px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
@@ -1585,6 +1612,9 @@ a {
 
 /* ================= ARXIV CHAT BUTTON ================= */
 .arxiv-chat-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   background: rgba(78, 214, 132, 0.12);
   border: 1px solid rgba(78, 214, 132, 0.35);
   color: #4ed684;
@@ -1713,6 +1743,12 @@ a {
   font-size: 12px;
   color: #cbd5e1;
   line-height: 1.5;
+}
+
+.eval-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
 }
 
 /* ================= RESEARCH PAPER CHATBOT (Step 26) ================= */

@@ -560,6 +560,9 @@ function App() {
 
       setChatMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
+      // Roll back the unsent user message and preserve manual input on failure so user can retry cleanly
+      setChatMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
+      if (!presetQuestion) setChatInput(query);
       setChatError(err.message || "Failed to answer question.");
     } finally {
       setChatLoading(false);
@@ -994,7 +997,7 @@ function App() {
                         >
                           <Zap size={16} />
                           {modelSummarizing
-                            ? "Benchmarking 3 Transformer Models on GPU..."
+                            ? "Benchmarking 3 Transformer Models..."
                             : "Run 3-Model Comparison (FLAN-T5 vs. BART vs. LongT5)"}
                         </button>
                       </div>
@@ -1003,7 +1006,7 @@ function App() {
                         <div className="models-running-banner">
                           <div className="spinner"></div>
                           <span>
-                            Executing sequential transformer inference across Google FLAN-T5, Meta BART, and Google LongT5 on your NVIDIA GPU...
+                            Executing sequential transformer inference across Google FLAN-T5, Meta BART, and Google LongT5...
                           </span>
                         </div>
                       )}
