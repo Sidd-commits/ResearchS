@@ -674,6 +674,7 @@ function App() {
                 ref={searchInputRef}
                 id="search-box-input"
                 type="text"
+                maxLength={200}
                 placeholder="Search arXiv papers (e.g. 'Attention Is All You Need', 'BERT')..."
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
@@ -727,24 +728,24 @@ function App() {
                       <Calendar size={11} style={{ display: "inline", verticalAlign: "middle", marginRight: "4px" }} />
                       {paper.published}
                     </span>
-                    <h4>{paper.title}</h4>
-                    <p className="arxiv-authors">By {paper.authors.join(", ")}</p>
-                    <p className="arxiv-abstract">{paper.summary.slice(0, 180)}...</p>
+                    <h4>{paper.title || "Untitled"}</h4>
+                    <p className="arxiv-authors">By {(paper.authors && paper.authors.length > 0) ? paper.authors.join(", ") : "Unknown Authors"}</p>
+                    <p className="arxiv-abstract">{(paper.summary || "No abstract available.").slice(0, 180)}...</p>
                     
                     {/* Direct Actions on the exact arXiv paper */}
                     <div className="arxiv-card-actions">
                       <button
                         className="arxiv-load-btn"
                         onClick={() => handleSelectArxivPaper(paper, "compare")}
-                        disabled={uploadLoading || modelSummarizing}
-                        title="Analyze and compare FLAN-T5 vs BART on this specific arXiv paper"
+                        disabled={uploadLoading || modelSummarizing || singleSummarizing || chatLoading}
+                        title="Analyze and compare FLAN-T5, BART, and LongT5 on this specific arXiv paper"
                       >
                         <Zap size={13} /> Compare Models
                       </button>
                       <button
                         className="arxiv-summary-btn"
                         onClick={() => handleSelectArxivPaper(paper, "single")}
-                        disabled={uploadLoading || singleSummarizing}
+                        disabled={uploadLoading || modelSummarizing || singleSummarizing || chatLoading}
                         title="Generate summary of this specific arXiv paper"
                       >
                         <FileText size={13} /> Summarize
@@ -752,7 +753,7 @@ function App() {
                       <button
                         className="arxiv-chat-btn"
                         onClick={() => handleSelectArxivPaper(paper, "chat")}
-                        disabled={uploadLoading}
+                        disabled={uploadLoading || modelSummarizing || singleSummarizing || chatLoading}
                         title="Chat interactively with this specific arXiv paper"
                       >
                         <MessageSquare size={13} /> Chat
@@ -799,7 +800,7 @@ function App() {
             <button
               className="secondary-button upload-trigger-btn"
               onClick={handleUploadClick}
-              disabled={uploadLoading}
+              disabled={uploadLoading || modelSummarizing || singleSummarizing || chatLoading}
               title="Upload your own research paper (.pdf)"
             >
               <UploadCloud size={15} />
@@ -809,7 +810,7 @@ function App() {
             <button
               className="demo-paper-button"
               onClick={handleLoadDemoPaper}
-              disabled={uploadLoading}
+              disabled={uploadLoading || modelSummarizing || singleSummarizing || chatLoading}
               title="Loads the sample NLP research paper for testing"
             >
               <Sparkles size={15} />
@@ -1438,6 +1439,7 @@ function App() {
                         <form className="chat-input-bar" onSubmit={handleChatSubmit}>
                           <input
                             type="text"
+                            maxLength={1000}
                             value={chatInput}
                             onChange={(e) => setChatInput(e.target.value)}
                             placeholder={`Ask a question about ${uploadedPaper.filename}...`}
