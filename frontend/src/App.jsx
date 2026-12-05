@@ -791,7 +791,7 @@ function App() {
               className="secondary-button"
               onClick={handleOpenChatbot}
               disabled={uploadLoading}
-              title="Ask questions and get grounded answers from the paper"
+              title="Ask questions and get grounded answers using Meta BART"
             >
               <MessageSquare size={15} />
               Ask Paper (Q&A)
@@ -1364,7 +1364,9 @@ function App() {
                                 </div>
                                 <div className="chat-bubble">
                                   <div className="chat-bubble-header">
-                                    <span className="sender-name">{msg.role === "user" ? "You" : "ResearchS AI"}</span>
+                                    <span className="sender-name">
+                                      {msg.role === "user" ? "You" : `ResearchS AI · ${msg.model || "Meta BART"}`}
+                                    </span>
                                     {msg.latency_seconds && (
                                       <span className="chat-latency">
                                         <Clock size={11} style={{ display: "inline", verticalAlign: "middle", marginRight: "3px" }} />
@@ -1529,7 +1531,7 @@ function App() {
               <h3>Research Chatbot</h3>
               <p>
                 Ask questions about your uploaded research paper and receive
-                context-aware answers grounded in paper chunks.
+                context-aware answers powered by Meta BART (RAG) and grounded in paper chunks.
               </p>
               <span className="card-click-hint">Open Chatbot (Live) →</span>
             </div>
