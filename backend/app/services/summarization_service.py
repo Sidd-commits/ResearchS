@@ -83,7 +83,10 @@ class SummarizationService:
     ) -> Dict[str, Any]:
         """Runs inference using a single specified model (flan-t5, bart, or long-t5)."""
         model_key = model_type.lower().strip()
-        is_long = "long" in model_key
+        if model_key not in {"flan-t5", "flan", "bart", "long-t5", "longt5"}:
+            raise ValueError(f"Unsupported model type: {model_type}. Choose 'flan-t5', 'bart', or 'long-t5'.")
+
+        is_long = model_key in {"long-t5", "longt5"}
 
         # LongT5 can ingest up to 4,096 tokens, so pass up to 8 chunks (~2,000+ words)
         max_chunks = 8 if is_long else 3
@@ -103,20 +106,18 @@ class SummarizationService:
                         num_beams=4,
                         length_penalty=1.8,
                     )
-                elif "flan" in model_key or "t5" in model_key:
+                elif model_key in {"flan-t5", "flan"}:
                     result = flan_t5_summarizer.summarize(
                         source_text,
                         max_length=max_length,
                         min_length=min_length,
                     )
-                elif "bart" in model_key:
+                else:
                     result = bart_summarizer.summarize(
                         source_text,
                         max_length=max_length,
                         min_length=min_length,
                     )
-                else:
-                    raise ValueError(f"Unsupported model type: {model_type}. Choose 'flan-t5', 'bart', or 'long-t5'.")
 
                 # Evaluate generated summary
                 eval_metrics = model_evaluator.evaluate_summary(

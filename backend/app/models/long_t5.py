@@ -48,31 +48,47 @@ class LongT5Summarizer:
             logger.info(f"Loading LongT5 model weights: {self.model_name}...")
             self.device = "cuda" if torch.cuda.is_available() else "cpu"
 
-            # LongT5 checkpoint from Google was released with pytorch_model.bin.
-            # Bypass transformers torch.load version restriction (CVE-2025-32434) for trusted weights:
-            try:
-                import transformers.modeling_utils as hf_modeling
-                import transformers.utils.import_utils as hf_utils
-                hf_modeling.check_torch_load_is_safe = lambda: None
-                hf_utils.check_torch_load_is_safe = lambda: None
-            except Exception:
-                pass
-
             self.tokenizer = AutoTokenizer.from_pretrained(self.model_name)
             torch_dtype = torch.float16 if self.device == "cuda" else torch.float32
             load_kwargs = {"low_cpu_mem_usage": True}
+
             try:
-                self.model = AutoModelForSeq2SeqLM.from_pretrained(
-                    self.model_name,
-                    dtype=torch_dtype,
-                    **load_kwargs,
-                ).to(self.device)
-            except (TypeError, ValueError):
-                self.model = AutoModelForSeq2SeqLM.from_pretrained(
-                    self.model_name,
-                    torch_dtype=torch_dtype,
-                    **load_kwargs,
-                ).to(self.device)
+                # Prefer Hub-converted safetensors weights first without relaxing torch.load checks.
+                try:
+                    self.model = AutoModelForSeq2SeqLM.from_pretrained(
+                        self.model_name,
+                        dtype=torch_dtype,
+                        use_safetensors=True,
+                        **load_kwargs,
+                    ).to(self.device)
+                except (TypeError, ValueError, OSError):
+                    # Scope fallback bypass strictly to this single trusted Google checkpoint and restore in finally.
+                    import transformers.modeling_utils as hf_modeling
+                    import transformers.utils.import_utils as hf_utils
+                    orig_m = getattr(hf_modeling, "check_torch_load_is_safe", None)
+                    orig_u = getattr(hf_utils, "check_torch_load_is_safe", None)
+                    try:
+                        hf_modeling.check_torch_load_is_safe = lambda: None
+                        hf_utils.check_torch_load_is_safe = lambda: None
+                        try:
+                            self.model = AutoModelForSeq2SeqLM.from_pretrained(
+                                self.model_name,
+                                dtype=torch_dtype,
+                                **load_kwargs,
+                            ).to(self.device)
+                        except (TypeError, ValueError):
+                            self.model = AutoModelForSeq2SeqLM.from_pretrained(
+                                self.model_name,
+                                torch_dtype=torch_dtype,
+                                **load_kwargs,
+                            ).to(self.device)
+                    finally:
+                        if orig_m is not None:
+                            hf_modeling.check_torch_load_is_safe = orig_m
+                        if orig_u is not None:
+                            hf_utils.check_torch_load_is_safe = orig_u
+            except Exception:
+                raise
             self.model.eval()
             self._is_loaded = True
             self._use_fallback = False

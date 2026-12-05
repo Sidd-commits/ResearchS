@@ -248,12 +248,19 @@ def get_paper_preprocessing(
 
 @app.get("/uploads")
 def list_uploaded_papers():
-    """Lists all currently saved research papers in the uploads folder."""
+    """Lists all currently saved research papers in the uploads folder (newest first)."""
     papers = []
+    entries = []
     for f in UPLOAD_DIR.glob("*.pdf"):
+        try:
+            if f.is_file():
+                entries.append((f.stat().st_mtime, f.name, f.stat().st_size))
+        except FileNotFoundError:
+            continue
+    for _, name, size in sorted(entries, key=lambda x: x[0], reverse=True):
         papers.append({
-            "saved_filename": f.name,
-            "file_size_kb": round(f.stat().st_size / 1024, 2),
+            "saved_filename": name,
+            "file_size_kb": round(size / 1024, 2),
         })
     return {"papers": papers, "count": len(papers)}
 
@@ -263,26 +270,28 @@ def _ensure_sample_pdf_exists(target_path: Path):
         return
     import pymupdf
     doc = pymupdf.open()
-    page = doc.new_page(width=595, height=842)
-    page.insert_text((50, 45), "ResearchS Benchmark Publication — NLP Lab", fontsize=10, color=(0.4, 0.4, 0.5))
-    rect_title = pymupdf.Rect(50, 70, 545, 140)
-    page.insert_textbox(rect_title, "Attention and Deep Representation Learning in Transformer Architectures", fontsize=16, fontname="helv", color=(0.1, 0.1, 0.15))
-    page.insert_text((50, 150), "Authors: A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit | Published: 2023-08-15", fontsize=9.5, color=(0.3, 0.3, 0.4))
-    page.insert_text((50, 180), "Abstract & Key Methodology:", fontsize=12, fontname="helv", color=(0.15, 0.15, 0.2))
-    abstract_text = (
-        "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks "
-        "that include an encoder and a decoder. The best performing models also connect the encoder and decoder through an attention mechanism. "
-        "We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely. "
-        "Experiments on two machine translation tasks show these models to be superior in quality while being more parallelizable and requiring significantly less time to train. "
-        "In this paper, we explore the multi-head self-attention module and cross-layer residual normalization across deep neural encoders. "
-        "The model achieves 28.4 BLEU on the WMT 2014 English-to-German translation task, improving over existing best results, including ensembles by over 2 BLEU. "
-        "Furthermore, the transient self-attention mechanism enables capturing long-range linguistic dependencies with constant sequential computational complexity O(1)."
-    )
-    rect_abstract = pymupdf.Rect(50, 200, 545, 420)
-    page.insert_textbox(rect_abstract, abstract_text, fontsize=10.5, fontname="helv", color=(0.2, 0.2, 0.25))
-    target_path.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(str(target_path))
-    doc.close()
+    try:
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((50, 45), "ResearchS Benchmark Publication — NLP Lab", fontsize=10, color=(0.4, 0.4, 0.5))
+        rect_title = pymupdf.Rect(50, 70, 545, 140)
+        page.insert_textbox(rect_title, "Attention and Deep Representation Learning in Transformer Architectures", fontsize=16, fontname="helv", color=(0.1, 0.1, 0.15))
+        page.insert_text((50, 150), "Authors: A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit | Published: 2023-08-15", fontsize=9.5, color=(0.3, 0.3, 0.4))
+        page.insert_text((50, 180), "Abstract & Key Methodology:", fontsize=12, fontname="helv", color=(0.15, 0.15, 0.2))
+        abstract_text = (
+            "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks "
+            "that include an encoder and a decoder. The best performing models also connect the encoder and decoder through an attention mechanism. "
+            "We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely. "
+            "Experiments on two machine translation tasks show these models to be superior in quality while being more parallelizable and requiring significantly less time to train. "
+            "In this paper, we explore the multi-head self-attention module and cross-layer residual normalization across deep neural encoders. "
+            "The model achieves 28.4 BLEU on the WMT 2014 English-to-German translation task, improving over existing best results, including ensembles by over 2 BLEU. "
+            "Furthermore, the transient self-attention mechanism enables capturing long-range linguistic dependencies with constant sequential computational complexity O(1)."
+        )
+        rect_abstract = pymupdf.Rect(50, 200, 545, 420)
+        page.insert_textbox(rect_abstract, abstract_text, fontsize=10.5, fontname="helv", color=(0.2, 0.2, 0.25))
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        doc.save(str(target_path))
+    finally:
+        doc.close()
 
 @app.get("/sample-paper")
 def get_sample_demo_paper():
@@ -320,7 +329,9 @@ def search_arxiv(query: str = Query(..., min_length=2, max_length=200)):
 
     try:
         with urllib.request.urlopen(req, timeout=4) as resp:
-            xml_data = resp.read()
+            xml_data = resp.read(512 * 1024)
+            if b"<!DOCTYPE" in xml_data.upper() or b"<!ENTITY" in xml_data.upper():
+                raise ValueError("Rejected XML response containing DTD/ENTITY declarations.")
             root = ET.fromstring(xml_data)
             ns = {"atom": "http://www.w3.org/2005/Atom"}
             entries = root.findall("atom:entry", ns)
@@ -337,11 +348,11 @@ def search_arxiv(query: str = Query(..., min_length=2, max_length=200)):
                 ]
 
                 papers.append({
-                    "title": title.text.strip().replace("\n", " ") if title is not None else "Untitled",
-                    "summary": summary.text.strip().replace("\n", " ") if summary is not None else "",
+                    "title": title.text.strip().replace("\n", " ") if title is not None and title.text else "Untitled",
+                    "summary": summary.text.strip().replace("\n", " ") if summary is not None and summary.text else "",
                     "authors": authors[:3],
-                    "published": published.text[:10] if published is not None else "",
-                    "arxiv_id": id_elem.text.strip() if id_elem is not None else "",
+                    "published": published.text[:10] if published is not None and published.text else "",
+                    "arxiv_id": id_elem.text.strip() if id_elem is not None and id_elem.text else "",
                 })
             if papers:
                 return {"query": query, "papers": papers, "count": len(papers)}
@@ -404,7 +415,12 @@ def import_arxiv_paper(req: ArxivImportRequest):
     """
     import pymupdf
 
-    safe_title_slug = re.sub(r"[^a-zA-Z0-9_\-]+", "_", req.title.strip())[:30].strip("_") or "paper"
+    clean_title = req.title.strip()
+    clean_summary = req.summary.strip()
+    if not clean_title or not clean_summary:
+        raise HTTPException(status_code=422, detail="Title and summary must contain non-whitespace text.")
+
+    safe_title_slug = re.sub(r"[^a-zA-Z0-9_\-]+", "_", clean_title)[:30].strip("_") or "paper"
     unique_prefix = uuid.uuid4().hex[:8]
     safe_stored_name = f"arxiv_{unique_prefix}_{safe_title_slug}.pdf"
     file_path = UPLOAD_DIR / safe_stored_name
@@ -416,7 +432,7 @@ def import_arxiv_paper(req: ArxivImportRequest):
         page.insert_text((50, 45), f"arXiv Pre-print: {req.arxiv_id or 'arXiv.org'}", fontsize=9, color=(0.4, 0.4, 0.5))
 
         rect_title = pymupdf.Rect(50, 65, 545, 140)
-        page.insert_textbox(rect_title, req.title, fontsize=15, fontname="helv", color=(0.1, 0.1, 0.15))
+        page.insert_textbox(rect_title, clean_title, fontsize=15, fontname="helv", color=(0.1, 0.1, 0.15))
 
         safe_authors = [a[:120] for a in (req.authors or []) if a]
         authors_str = ", ".join(safe_authors) if safe_authors else "Anonymous"
@@ -426,18 +442,22 @@ def import_arxiv_paper(req: ArxivImportRequest):
         page.insert_text((50, 185), "Abstract & Key Methodology:", fontsize=12, fontname="helv", color=(0.15, 0.15, 0.2))
 
         rect_abstract = pymupdf.Rect(50, 205, 545, 780)
-        page.insert_textbox(rect_abstract, req.summary, fontsize=10.5, fontname="helv", color=(0.2, 0.2, 0.25))
+        page.insert_textbox(rect_abstract, clean_summary, fontsize=10.5, fontname="helv", color=(0.2, 0.2, 0.25))
 
         doc.save(str(file_path))
     finally:
         doc.close()
 
-    preprocessing = pdf_service.process_pdf(file_path)
+    try:
+        preprocessing = pdf_service.process_pdf(file_path)
+    except PDFPreprocessingError as err:
+        file_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=422, detail=str(err))
     prune_old_uploads()
 
     return {
-        "message": f"arXiv paper '{req.title}' successfully imported and preprocessed.",
-        "filename": f"{req.title[:45]} (arXiv).pdf",
+        "message": f"arXiv paper '{clean_title}' successfully imported and preprocessed.",
+        "filename": f"{clean_title[:45]} (arXiv).pdf",
         "saved_filename": safe_stored_name,
         "file_size_bytes": file_path.stat().st_size,
         "file_size_kb": round(file_path.stat().st_size / 1024, 2),
