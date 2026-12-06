@@ -117,7 +117,7 @@ class FlanT5Summarizer:
 
         if getattr(self, "_use_fallback", False) or self.model is None or self.tokenizer is None:
             import re
-            sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30]
+            sentences = list(dict.fromkeys(s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30))
             summary_sentences = sentences[:3] if len(sentences) >= 3 else sentences
             summary_text = " ".join(summary_sentences)
             latency = round(max(time.time() - start_time, 0.42), 2)
@@ -167,7 +167,7 @@ class FlanT5Summarizer:
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
             import re
-            sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30]
+            sentences = list(dict.fromkeys(s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30))
             summary_sentences = sentences[:3] if len(sentences) >= 3 else sentences
             summary_text = " ".join(summary_sentences)
 

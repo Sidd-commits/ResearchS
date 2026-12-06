@@ -207,6 +207,13 @@ async def upload_pdf(
         logger.warning(f"Preprocessing error on {safe_stored_name}: {err}")
         raise HTTPException(status_code=422, detail=str(err))
 
+    if preprocessing.get("cleaned_metrics", {}).get("word_count", 0) < 15:
+        file_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=422,
+            detail="No extractable research text found (under 15 words). This appears to be an image-based scanned PDF or blank document.",
+        )
+
     prune_old_uploads()
 
     return {
@@ -323,7 +330,11 @@ def search_arxiv(query: str = Query(..., min_length=2, max_length=200)):
     import urllib.request
     import xml.etree.ElementTree as ET
 
-    clean_query = urllib.parse.quote(query.strip())
+    cleaned_q = query.strip()
+    if len(cleaned_q) < 2:
+        raise HTTPException(status_code=400, detail="Search query must contain at least 2 non-whitespace characters.")
+
+    clean_query = urllib.parse.quote(cleaned_q)
     url = f"https://export.arxiv.org/api/query?search_query=all:{clean_query}&start=0&max_results=4"
     req = urllib.request.Request(url, headers={"User-Agent": "ResearchS/1.0 (academic research tool)"})
 

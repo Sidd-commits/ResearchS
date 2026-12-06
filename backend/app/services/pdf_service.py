@@ -196,8 +196,10 @@ class PDFService:
         # 7. Normalize multiple spaces on the same line into a single space
         cleaned = re.sub(r"[ \t]+", " ", cleaned)
 
-        # 8. Normalize multiple newlines: collapse 3+ newlines into 2 (paragraph break)
+        # 8. Collapse 3+ newlines into paragraph breaks, then unwrap soft single line-breaks inside prose
         cleaned = re.sub(r"\n\s*\n+", "\n\n", cleaned)
+        cleaned = re.sub(r"(?<!\n)\n(?!\n)", " ", cleaned)
+        cleaned = re.sub(r"[ \t]+", " ", cleaned)
 
         # 9. Trim outer whitespace
         return cleaned.strip()

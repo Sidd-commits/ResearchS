@@ -148,7 +148,7 @@ class LongT5Summarizer:
 
         if getattr(self, "_use_fallback", False) or self.model is None or self.tokenizer is None:
             import re
-            sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30]
+            sentences = list(dict.fromkeys(s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30))
             # LongT5 spans up to 5-6 sentences representing extended context
             selected = sentences[:5] if len(sentences) >= 5 else sentences
             summary_text = " ".join(selected)
@@ -212,7 +212,7 @@ class LongT5Summarizer:
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
             import re
-            sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30]
+            sentences = list(dict.fromkeys(s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30))
             selected = sentences[:5] if len(sentences) >= 5 else sentences
             summary_text = " ".join(selected)
 

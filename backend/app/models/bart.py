@@ -118,7 +118,7 @@ class BartSummarizer:
 
         if getattr(self, "_use_fallback", False) or self.model is None or self.tokenizer is None:
             import re
-            sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30]
+            sentences = list(dict.fromkeys(s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30))
             # Select key informative thesis and finding sentences
             selected = sentences[:4] if len(sentences) >= 4 else sentences
             summary_text = " ".join(selected)
@@ -167,7 +167,7 @@ class BartSummarizer:
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
             import re
-            sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30]
+            sentences = list(dict.fromkeys(s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30))
             selected = sentences[:4] if len(sentences) >= 4 else sentences
             summary_text = " ".join(selected)
 
