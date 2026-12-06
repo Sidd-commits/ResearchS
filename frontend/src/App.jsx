@@ -26,7 +26,10 @@ import {
   BookOpen,
 } from "lucide-react";
 
-const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/+$/, "");
+const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:8000")
+  .trim()
+  .replace(/\/+$/, "")
+  .trim();
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 90000) {
   const controller = new AbortController();
@@ -93,7 +96,7 @@ function App() {
 
   const pingBackendHealth = async () => {
     try {
-      const res = await fetchWithTimeout(`${API_BASE}/health`, {}, 8000);
+      const res = await fetchWithTimeout(`${API_BASE}/health`, {}, 35000);
       if (!res.ok) return false;
       const data = await res.json();
       if (data?.status === "healthy") {
@@ -112,30 +115,24 @@ function App() {
   useEffect(() => {
     document.title = "ResearchS — AI-Powered Academic Research Assistant";
     let isMounted = true;
-    let pollTimer = null;
+    let retryTimer = null;
 
     const checkHealth = async () => {
       try {
-        const res = await fetchWithTimeout(`${API_BASE}/health`, {}, 8000);
+        const res = await fetchWithTimeout(`${API_BASE}/health`, {}, 35000);
         const data = res.ok ? await res.json() : null;
         if (isMounted && data?.status === "healthy") {
           setBackendStatus("System Online ✦ AI Engine Active");
           setIsBackendOnline(true);
-          if (pollTimer) {
-            clearInterval(pollTimer);
-            pollTimer = null;
-          }
           return;
         }
       } catch {
-        // retry on interval while waking up
+        // retry sequentially while backend wakes up
       }
       if (isMounted) {
         setBackendStatus("Connecting to Research Engine...");
         setIsBackendOnline(false);
-        if (!pollTimer) {
-          pollTimer = setInterval(checkHealth, 6000);
-        }
+        retryTimer = setTimeout(checkHealth, 5000);
       }
     };
 
@@ -143,7 +140,7 @@ function App() {
 
     return () => {
       isMounted = false;
-      if (pollTimer) clearInterval(pollTimer);
+      if (retryTimer) clearTimeout(retryTimer);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
     };
