@@ -74,7 +74,9 @@ class FlanT5Summarizer:
 
     def unload_model(self) -> None:
         """Frees model and tokenizer from GPU and RAM."""
-        if not self._is_loaded and self.model is None:
+        if self.model is None and self.tokenizer is None:
+            self._is_loaded = False
+            self._use_fallback = False
             return
 
         import gc

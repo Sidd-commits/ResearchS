@@ -1,6 +1,9 @@
+import asyncio
+from collections import OrderedDict
 import logging
 import os
 import re
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -195,9 +198,10 @@ async def upload_pdf(
     finally:
         await file.close()
 
-    # Preprocess text (Step 17 extraction + Step 18 cleaning & chunking)
+    # Preprocess text in worker thread to keep asyncio event loop responsive
     try:
-        preprocessing = pdf_service.process_pdf(
+        preprocessing = await asyncio.to_thread(
+            pdf_service.process_pdf,
             file_path,
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
@@ -321,10 +325,16 @@ def get_sample_demo_paper():
         "preprocessing": preprocessing,
     }
 
+_ARXIV_CACHE: "OrderedDict[str, tuple[float, dict]]" = OrderedDict()
+_ARXIV_CACHE_LOCK = threading.Lock()
+_ARXIV_CACHE_TTL_SECONDS = 300.0
+_ARXIV_CACHE_MAX_ENTRIES = 32
+
+
 @app.get("/search-arxiv")
 def search_arxiv(query: str = Query(..., min_length=2, max_length=200)):
     """
-    Searches arXiv API for academic research papers with fast timeout and curated fallback.
+    Searches arXiv API for academic research papers with TTL caching, fast timeout, and curated fallback.
     """
     import urllib.parse
     import urllib.request
@@ -333,6 +343,17 @@ def search_arxiv(query: str = Query(..., min_length=2, max_length=200)):
     cleaned_q = query.strip()
     if len(cleaned_q) < 2:
         raise HTTPException(status_code=400, detail="Search query must contain at least 2 non-whitespace characters.")
+
+    cache_key = cleaned_q.lower()
+    now = time.monotonic()
+    with _ARXIV_CACHE_LOCK:
+        cached_entry = _ARXIV_CACHE.get(cache_key)
+        if cached_entry is not None:
+            ts, payload = cached_entry
+            if now - ts < _ARXIV_CACHE_TTL_SECONDS:
+                _ARXIV_CACHE.move_to_end(cache_key)
+                return payload
+            _ARXIV_CACHE.pop(cache_key, None)
 
     clean_query = urllib.parse.quote(cleaned_q)
     url = f"https://export.arxiv.org/api/query?search_query=all:{clean_query}&start=0&max_results=4"
@@ -366,7 +387,12 @@ def search_arxiv(query: str = Query(..., min_length=2, max_length=200)):
                     "arxiv_id": id_elem.text.strip() if id_elem is not None and id_elem.text else "",
                 })
             if papers:
-                return {"query": query, "papers": papers, "count": len(papers)}
+                result_payload = {"query": query, "papers": papers, "count": len(papers)}
+                with _ARXIV_CACHE_LOCK:
+                    _ARXIV_CACHE[cache_key] = (time.monotonic(), result_payload)
+                    while len(_ARXIV_CACHE) > _ARXIV_CACHE_MAX_ENTRIES:
+                        _ARXIV_CACHE.popitem(last=False)
+                return result_payload
     except Exception as exc:
         logger.warning(f"arXiv live API timed out or unreachable ({exc}); serving relevant benchmark papers.")
 

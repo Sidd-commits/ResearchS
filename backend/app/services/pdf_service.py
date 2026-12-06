@@ -11,10 +11,12 @@ Handles:
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import io
 import logging
 import os
 import re
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -38,9 +40,13 @@ class PDFService:
         self,
         default_chunk_chars: int = 1200,
         default_overlap_chars: int = 200,
+        max_cache_entries: int = 16,
     ) -> None:
         self.default_chunk_chars = default_chunk_chars
         self.default_overlap_chars = default_overlap_chars
+        self._max_cache_entries = max_cache_entries
+        self._process_cache: "OrderedDict[tuple, Dict[str, Any]]" = OrderedDict()
+        self._cache_lock = threading.Lock()
 
     # =========================================================================
     # SECTION 1: PDF TEXT EXTRACTION
@@ -305,14 +311,29 @@ class PDFService:
         4. Return aggregated statistics and metadata
         """
         path = Path(pdf_path)
+        if not path.exists():
+            raise PDFPreprocessingError(f"PDF file not found: {path.name}")
+
+        target_size = max(200, chunk_size if chunk_size is not None else self.default_chunk_chars)
+        raw_overlap = chunk_overlap if chunk_overlap is not None else self.default_overlap_chars
+        overlap = max(0, min(raw_overlap, target_size // 2))
+
+        stat = path.stat()
+        cache_key = (str(path.resolve()), stat.st_mtime_ns, stat.st_size, target_size, overlap)
+        with self._cache_lock:
+            cached = self._process_cache.get(cache_key)
+            if cached is not None:
+                self._process_cache.move_to_end(cache_key)
+                return dict(cached)
+
         extracted = self.extract_text(path)
         raw_text = extracted["raw_text"]
 
         cleaned_text = self.clean_text(raw_text)
         chunks = self.chunk_text(
             cleaned_text,
-            chunk_size=chunk_size,
-            chunk_overlap=chunk_overlap,
+            chunk_size=target_size,
+            chunk_overlap=overlap,
         )
 
         cleaned_word_count = len(cleaned_text.split())
@@ -321,7 +342,7 @@ class PDFService:
         preview_length = min(800, len(cleaned_text))
         preview = cleaned_text[:preview_length] + ("..." if len(cleaned_text) > preview_length else "")
 
-        return {
+        result = {
             "status": "success",
             "filename": path.name,
             "extractor": extracted["extractor"],
@@ -340,12 +361,19 @@ class PDFService:
             },
             "chunking": {
                 "total_chunks": len(chunks),
-                "target_chunk_chars": chunk_size or self.default_chunk_chars,
-                "overlap_chars": chunk_overlap or self.default_overlap_chars,
+                "target_chunk_chars": target_size,
+                "overlap_chars": overlap,
             },
             "preview_text": preview,
             "chunks": chunks,
         }
+
+        with self._cache_lock:
+            self._process_cache[cache_key] = result
+            while len(self._process_cache) > self._max_cache_entries:
+                self._process_cache.popitem(last=False)
+
+        return dict(result)
 
 
 # Singleton instance for easy import across the application

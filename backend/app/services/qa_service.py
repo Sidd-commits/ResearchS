@@ -7,9 +7,11 @@ uploaded research paper chunks using TF-IDF ranking and Meta BART (facebook/bart
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import logging
 import os
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List
@@ -64,8 +66,11 @@ def _build_fallback_answer(question: str, snippets: List[str]) -> str:
 class QAService:
     """Service to answer questions grounded in research paper content."""
 
-    def __init__(self, upload_dir: Path = UPLOAD_DIR) -> None:
+    def __init__(self, upload_dir: Path = UPLOAD_DIR, max_tfidf_cache: int = 16) -> None:
         self.upload_dir = upload_dir
+        self._max_tfidf_cache = max_tfidf_cache
+        self._tfidf_cache: "OrderedDict[tuple, tuple]" = OrderedDict()
+        self._tfidf_lock = threading.Lock()
 
     def answer_question(
         self,
@@ -101,10 +106,24 @@ class QAService:
 
         start_time = time.time()
 
-        # Step 1: Lexical & semantic chunk retrieval via TF-IDF
+        # Step 1: Lexical & semantic chunk retrieval via cached TF-IDF index
         try:
-            vectorizer = TfidfVectorizer(stop_words="english", ngram_range=(1, 2))
-            tfidf_matrix = vectorizer.fit_transform(chunk_texts)
+            stat = file_path.stat()
+            tfidf_key = (str(file_path.resolve()), stat.st_mtime_ns, stat.st_size, len(chunk_texts))
+            with self._tfidf_lock:
+                cached_index = self._tfidf_cache.get(tfidf_key)
+                if cached_index is not None:
+                    self._tfidf_cache.move_to_end(tfidf_key)
+            if cached_index is not None:
+                vectorizer, tfidf_matrix = cached_index
+            else:
+                vectorizer = TfidfVectorizer(stop_words="english", ngram_range=(1, 2))
+                tfidf_matrix = vectorizer.fit_transform(chunk_texts)
+                with self._tfidf_lock:
+                    self._tfidf_cache[tfidf_key] = (vectorizer, tfidf_matrix)
+                    while len(self._tfidf_cache) > self._max_tfidf_cache:
+                        self._tfidf_cache.popitem(last=False)
+
             query_vec = vectorizer.transform([cleaned_question])
             similarities = cosine_similarity(query_vec, tfidf_matrix).flatten()
 
