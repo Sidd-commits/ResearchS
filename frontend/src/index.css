@@ -654,6 +654,52 @@ a {
   padding: 0 4px;
 }
 
+.no-paper-prompt-card {
+  margin-top: 22px;
+  width: min(720px, 100%);
+  background: rgba(18, 20, 34, 0.96);
+  border: 1px solid rgba(129, 140, 248, 0.4);
+  border-radius: 14px;
+  padding: 18px 22px;
+  text-align: left;
+  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.4), 0 0 22px rgba(99, 102, 241, 0.12);
+  animation: fadeIn 0.25s ease;
+}
+
+.no-paper-prompt-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.no-paper-prompt-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.no-paper-prompt-title h4 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.no-paper-prompt-title p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #94a3b8;
+  line-height: 1.5;
+}
+
+.no-paper-prompt-actions {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .uploaded-card {
   margin-top: 24px;
   width: min(540px, 100%);

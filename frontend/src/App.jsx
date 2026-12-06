@@ -52,10 +52,12 @@ function App() {
   const fileInputRef = useRef(null);
   const searchInputRef = useRef(null);
   const workspaceRef = useRef(null);
+  const promptCardRef = useRef(null);
   const chatEndRef = useRef(null);
 
   const [uploadLoading, setUploadLoading] = useState(false);
   const [uploadedPaper, setUploadedPaper] = useState(null);
+  const [pendingActionPrompt, setPendingActionPrompt] = useState(null);
   const [uploadError, setUploadError] = useState("");
   const [showPreprocessedDetails, setShowPreprocessedDetails] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -176,11 +178,21 @@ function App() {
     }
   };
 
-  // Helper to ensure demo paper is loaded
-  const ensurePaperLoaded = async () => {
+  // Helper to prompt user explicitly when no paper is loaded (never auto-loads demo paper)
+  const requirePaperOrPrompt = (mode, label) => {
     if (uploadedPaper && uploadedPaper.saved_filename) {
       return uploadedPaper;
     }
+    setPendingActionPrompt({ mode, label });
+    showToast("Please upload a PDF, search arXiv, or click Demo Paper first.");
+    setTimeout(() => {
+      promptCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+    return null;
+  };
+
+  // Explicit Demo Paper Loader (only runs when user clicks "Demo Paper")
+  const loadDemoPaperExplicit = async () => {
     setUploadLoading(true);
     setUploadError("");
     try {
@@ -190,6 +202,7 @@ function App() {
       }
       const data = await response.json();
       setUploadedPaper(data);
+      setPendingActionPrompt(null);
       return data;
     } catch (err) {
       setUploadError(err.message || "Failed to load sample paper.");
@@ -258,6 +271,7 @@ function App() {
 
       const importedPaper = await response.json();
       setUploadedPaper(importedPaper);
+      setPendingActionPrompt(null);
       setModelComparisonResult(null);
       setSingleSummaryResult(null);
       setSummaryError("");
@@ -284,10 +298,10 @@ function App() {
     }
   };
 
-  // 3. Load Sample Demo Paper
+  // 3. Load Sample Demo Paper (strictly on explicit user click)
   const handleLoadDemoPaper = async () => {
     try {
-      const data = await ensurePaperLoaded();
+      const data = await loadDemoPaperExplicit();
       setModelComparisonResult(null);
       setSingleSummaryResult(null);
       setSummaryError("");
@@ -300,7 +314,7 @@ function App() {
       }, 150);
       return data;
     } catch {
-      // handled in ensurePaperLoaded
+      // handled in loadDemoPaperExplicit
     }
   };
 
@@ -351,6 +365,7 @@ function App() {
 
       const result = await response.json();
       setUploadedPaper(result);
+      setPendingActionPrompt(null);
       showToast(`Uploaded: ${result.filename}`);
       setTimeout(() => {
         workspaceRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -451,15 +466,8 @@ function App() {
     setActiveToolMode("compare");
     setSummaryError("");
 
-    let paper = uploadedPaper;
-    if (!paper) {
-      showToast("Loading demo research paper for instant comparison...");
-      try {
-        paper = await ensurePaperLoaded();
-      } catch {
-        return;
-      }
-    }
+    const paper = requirePaperOrPrompt("compare", "Model Comparison (FLAN-T5 vs BART vs LongT5)");
+    if (!paper) return;
 
     setTimeout(() => {
       workspaceRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -475,15 +483,8 @@ function App() {
     if (overrideModel) setSingleModel(overrideModel);
     setSingleSummaryError("");
 
-    let paper = uploadedPaper;
-    if (!paper) {
-      showToast("Loading demo research paper for instant summary...");
-      try {
-        paper = await ensurePaperLoaded();
-      } catch {
-        return;
-      }
-    }
+    const paper = requirePaperOrPrompt("single", "Smart Summarization");
+    if (!paper) return;
 
     setTimeout(() => {
       workspaceRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -493,19 +494,12 @@ function App() {
   };
 
   // 6. Interactive Chatbot Trigger
-  const handleOpenChatbot = async () => {
+  const handleOpenChatbot = () => {
     setActiveToolMode("chat");
     setChatError("");
 
-    let paper = uploadedPaper;
-    if (!paper) {
-      showToast("Loading demo research paper for interactive chatbot...");
-      try {
-        paper = await ensurePaperLoaded();
-      } catch {
-        return;
-      }
-    }
+    const paper = requirePaperOrPrompt("chat", "Research Chatbot (Meta BART Q&A)");
+    if (!paper) return;
 
     setTimeout(() => {
       workspaceRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -517,14 +511,10 @@ function App() {
     const query = (presetQuestion || chatInput).trim();
     if (!query) return;
 
-    let paper = uploadedPaper;
+    const paper = requirePaperOrPrompt("chat", "Research Chatbot (Meta BART Q&A)");
     if (!paper) {
-      try {
-        paper = await ensurePaperLoaded();
-      } catch {
-        setChatError("Please select or upload a paper first.");
-        return;
-      }
+      setChatError("Please upload a PDF, select an arXiv paper, or load the demo paper first.");
+      return;
     }
 
     const userMsg = {
@@ -845,6 +835,47 @@ function App() {
               <AlertTriangle size={15} />
               <span>{uploadError}</span>
               <button onClick={() => setUploadError("")}><X size={14} /></button>
+            </div>
+          )}
+
+          {/* Explicit Paper Required Prompt (when user triggers a service without any paper loaded) */}
+          {!uploadedPaper && pendingActionPrompt && !uploadLoading && (
+            <div className="no-paper-prompt-card" ref={promptCardRef}>
+              <div className="no-paper-prompt-header">
+                <div className="no-paper-prompt-title">
+                  <FileText size={18} className="text-indigo-400" />
+                  <div>
+                    <h4>No Research Paper Loaded</h4>
+                    <p>
+                      Choose a paper before running <strong>{pendingActionPrompt.label}</strong>:
+                    </p>
+                  </div>
+                </div>
+                <button
+                  className="clear-paper-button"
+                  onClick={() => setPendingActionPrompt(null)}
+                  title="Dismiss"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <div className="no-paper-prompt-actions">
+                <button className="primary-button" onClick={handleUploadClick}>
+                  <UploadCloud size={15} /> Upload Custom PDF
+                </button>
+                <button
+                  className="secondary-button"
+                  onClick={() => {
+                    searchInputRef.current?.focus();
+                    searchInputRef.current?.scrollIntoView({ behavior: "smooth" });
+                  }}
+                >
+                  <Search size={15} /> Search arXiv
+                </button>
+                <button className="demo-paper-button" onClick={handleLoadDemoPaper}>
+                  <Sparkles size={15} /> Load Demo Paper
+                </button>
+              </div>
             </div>
           )}
 
