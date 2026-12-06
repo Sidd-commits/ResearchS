@@ -3,6 +3,7 @@ services:
   - type: web
     name: researchs-backend
     runtime: python
+    branch: main
     plan: free
     autoDeployTrigger: commit
     rootDir: backend
@@ -19,6 +20,7 @@ services:
   - type: web
     name: researchs-frontend
     runtime: static
+    branch: main
     plan: free
     autoDeployTrigger: commit
     rootDir: frontend
@@ -29,5 +31,7 @@ services:
         source: /*
         destination: /index.html
     envVars:
+      - key: NODE_VERSION
+        value: "22.14.0"
       - key: VITE_API_URL
         sync: false   # fill in with backend URL after it is deployed
