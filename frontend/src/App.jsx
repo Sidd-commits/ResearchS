@@ -260,6 +260,8 @@ function App() {
       setUploadedPaper(importedPaper);
       setModelComparisonResult(null);
       setSingleSummaryResult(null);
+      setSummaryError("");
+      setSingleSummaryError("");
       setChatMessages([]);
       setChatError("");
       setActiveToolMode(mode);
@@ -288,6 +290,8 @@ function App() {
       const data = await ensurePaperLoaded();
       setModelComparisonResult(null);
       setSingleSummaryResult(null);
+      setSummaryError("");
+      setSingleSummaryError("");
       setChatMessages([]);
       setChatError("");
       showToast("Demo paper loaded (scientific_embeddings.pdf)");
@@ -326,6 +330,8 @@ function App() {
     setUploadedPaper(null);
     setModelComparisonResult(null);
     setSingleSummaryResult(null);
+    setSummaryError("");
+    setSingleSummaryError("");
     setChatMessages([]);
     setChatError("");
 
@@ -870,6 +876,8 @@ function App() {
                     setShowPreprocessedDetails(false);
                     setModelComparisonResult(null);
                     setSingleSummaryResult(null);
+                    setSummaryError("");
+                    setSingleSummaryError("");
                     setChatMessages([]);
                     setChatError("");
                   }}
