@@ -91,12 +91,12 @@ function App() {
 
   // Toast notification state
   const [toastMessage, setToastMessage] = useState("");
-  const [backendStatus, setBackendStatus] = useState("Connecting to Research Engine...");
+  const [backendStatus, setBackendStatus] = useState("Waking Cloud Engine (~30s)...");
   const [isBackendOnline, setIsBackendOnline] = useState(false);
 
   const pingBackendHealth = async () => {
     try {
-      const res = await fetchWithTimeout(`${API_BASE}/health`, {}, 35000);
+      const res = await fetchWithTimeout(`${API_BASE}/health`, {}, 65000);
       if (!res.ok) return false;
       const data = await res.json();
       if (data?.status === "healthy") {
@@ -107,7 +107,7 @@ function App() {
     } catch {
       // handled by caller
     }
-    setBackendStatus("Connecting to Research Engine...");
+    setBackendStatus("Waking Cloud Engine (~30s)...");
     setIsBackendOnline(false);
     return false;
   };
@@ -119,7 +119,7 @@ function App() {
 
     const checkHealth = async () => {
       try {
-        const res = await fetchWithTimeout(`${API_BASE}/health`, {}, 35000);
+        const res = await fetchWithTimeout(`${API_BASE}/health`, {}, 65000);
         const data = res.ok ? await res.json() : null;
         if (isMounted && data?.status === "healthy") {
           setBackendStatus("System Online ✦ AI Engine Active");
@@ -130,9 +130,9 @@ function App() {
         // retry sequentially while backend wakes up
       }
       if (isMounted) {
-        setBackendStatus("Connecting to Research Engine...");
+        setBackendStatus("Waking Cloud Engine (~30s)...");
         setIsBackendOnline(false);
-        retryTimer = setTimeout(checkHealth, 5000);
+        retryTimer = setTimeout(checkHealth, 3500);
       }
     };
 
@@ -1083,7 +1083,7 @@ function App() {
                           <div className="comparison-grid">
                             {/* Card 1: FLAN-T5 */}
                             {modelComparisonResult.models.flan_t5 && (
-                              <div className="model-result-card flan-card">
+                              <div className={`model-result-card flan-card ${modelComparisonResult.comparison.best_overall_model?.includes("FLAN-T5") ? "best-model-card" : ""}`}>
                                 <div className="model-card-header">
                                   <h4 className="model-card-title">Google FLAN-T5</h4>
                                   <span className="speed-badge">
@@ -1118,7 +1118,7 @@ function App() {
 
                             {/* Card 2: BART */}
                             {modelComparisonResult.models.bart && (
-                              <div className="model-result-card bart-card best-model-card">
+                              <div className={`model-result-card bart-card ${modelComparisonResult.comparison.best_overall_model?.includes("BART") ? "best-model-card" : ""}`}>
                                 <div className="model-card-header">
                                   <h4 className="model-card-title">Meta BART</h4>
                                   <span className="speed-badge">
@@ -1153,7 +1153,7 @@ function App() {
 
                             {/* Card 3: LongT5 */}
                             {modelComparisonResult.models.long_t5 && (
-                              <div className="model-result-card longt5-card">
+                              <div className={`model-result-card longt5-card ${modelComparisonResult.comparison.best_overall_model?.includes("LongT5") ? "best-model-card" : ""}`}>
                                 <div className="model-card-header">
                                   <h4 className="model-card-title">Google LongT5</h4>
                                   <span className="speed-badge">
