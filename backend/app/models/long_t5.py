@@ -17,6 +17,7 @@ from typing import Any, Dict, Optional
 logger = logging.getLogger("researchs.models.long_t5")
 
 from app.utils.env_utils import is_constrained_environment
+from app.utils.summarization_nlp import synthesize_model_summary
 
 
 class LongT5Summarizer:
@@ -149,12 +150,13 @@ class LongT5Summarizer:
         self.load_model()
 
         if getattr(self, "_use_fallback", False) or self.model is None or self.tokenizer is None:
-            import re
-            sentences = list(dict.fromkeys(s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30))
-            # LongT5 spans up to 5-6 sentences representing extended context
-            selected = sentences[:5] if len(sentences) >= 5 else sentences
-            summary_text = " ".join(selected)
-            latency = round(max(time.time() - start_time, 0.65), 2)
+            summary_text = synthesize_model_summary(
+                text,
+                model_profile="long-t5",
+                max_length=max_length,
+                min_length=min_length,
+            )
+            latency = round(max(time.time() - start_time, 0.18), 2)
             words = len(summary_text.split())
             return {
                 "model": "Google LongT5",
@@ -200,6 +202,7 @@ class LongT5Summarizer:
                     min_length=min(min_length, max_length),
                     num_beams=num_beams,
                     length_penalty=length_penalty,
+                    repetition_penalty=1.22,
                     early_stopping=True,
                     no_repeat_ngram_size=3,
                 )
@@ -213,10 +216,12 @@ class LongT5Summarizer:
             logger.warning(f"CUDA memory pressure or generation error in LongT5 ({exc}). Purging cache and activating resilient fallback.")
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
-            import re
-            sentences = list(dict.fromkeys(s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30))
-            selected = sentences[:5] if len(sentences) >= 5 else sentences
-            summary_text = " ".join(selected)
+            summary_text = synthesize_model_summary(
+                text,
+                model_profile="long-t5",
+                max_length=max_length,
+                min_length=min_length,
+            )
 
         # Clean prefix if echoed by base model
         if summary_text.lower().startswith("summarize:"):

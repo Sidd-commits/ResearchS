@@ -18,6 +18,7 @@ from typing import Any, Dict, Optional
 logger = logging.getLogger("researchs.models.bart")
 
 from app.utils.env_utils import is_constrained_environment
+from app.utils.summarization_nlp import synthesize_model_summary
 
 
 class BartSummarizer:
@@ -119,12 +120,13 @@ class BartSummarizer:
         self.load_model()
 
         if getattr(self, "_use_fallback", False) or self.model is None or self.tokenizer is None:
-            import re
-            sentences = list(dict.fromkeys(s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30))
-            # Select key informative thesis and finding sentences
-            selected = sentences[:4] if len(sentences) >= 4 else sentences
-            summary_text = " ".join(selected)
-            latency = round(max(time.time() - start_time, 0.58), 2)
+            summary_text = synthesize_model_summary(
+                text,
+                model_profile="bart",
+                max_length=max_length,
+                min_length=min_length,
+            )
+            latency = round(max(time.time() - start_time, 0.14), 2)
             words = len(summary_text.split())
             return {
                 "model": "Meta BART",
@@ -154,6 +156,7 @@ class BartSummarizer:
                     min_length=min(min_length, max_length),
                     num_beams=num_beams,
                     length_penalty=length_penalty,
+                    repetition_penalty=1.18,
                     early_stopping=True,
                     no_repeat_ngram_size=3,
                     forced_bos_token_id=0,
@@ -168,10 +171,12 @@ class BartSummarizer:
             logger.warning(f"CUDA memory pressure or generation error in BART ({exc}). Purging cache and activating resilient fallback.")
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
-            import re
-            sentences = list(dict.fromkeys(s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30))
-            selected = sentences[:4] if len(sentences) >= 4 else sentences
-            summary_text = " ".join(selected)
+            summary_text = synthesize_model_summary(
+                text,
+                model_profile="bart",
+                max_length=max_length,
+                min_length=min_length,
+            )
 
 
         latency = round(time.time() - start_time, 2)

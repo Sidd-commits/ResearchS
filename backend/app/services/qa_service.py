@@ -22,6 +22,7 @@ from sklearn.metrics.pairwise import cosine_similarity
 from app.models.bart import bart_summarizer
 from app.services.pdf_service import pdf_service
 from app.utils.env_utils import is_constrained_environment, MODEL_INFERENCE_LOCK
+from app.utils.summarization_nlp import compress_academic_sentence, extract_clean_sentences
 
 logger = logging.getLogger("researchs.services.qa")
 
@@ -32,24 +33,50 @@ _QA_LOCK = MODEL_INFERENCE_LOCK
 
 
 def _rank_relevant_sentences(question: str, snippets: List[str], max_sentences: int = 3) -> List[str]:
-    """Selects sentences from retrieved chunks ranked by overlap with the user's question."""
+    """Selects substantive sentences from retrieved chunks ranked by TF-IDF & lexical overlap."""
     q_terms = {w for w in re.findall(r"[a-zA-Z0-9]{3,}", question.lower())}
-    candidates: List[tuple[int, int, str]] = []
+    candidates: List[str] = []
     seen: set[str] = set()
 
-    for idx, snippet in enumerate(snippets):
-        for raw in re.split(r"(?<=[.!?])\s+", snippet):
-            sent = raw.strip()
-            if len(sent) <= 20 or sent in seen:
-                continue
-            seen.add(sent)
-            s_terms = set(re.findall(r"[a-zA-Z0-9]{3,}", sent.lower()))
-            overlap = len(q_terms & s_terms)
-            # Favor higher lexical match first, preserving retrieval chunk rank as tie-breaker
-            candidates.append((overlap, -idx, sent))
+    for snippet in snippets:
+        for sent in extract_clean_sentences(snippet):
+            key = sent.lower()
+            if key not in seen:
+                seen.add(key)
+                candidates.append(sent)
 
-    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    return [c[2] for c in candidates[:max_sentences]]
+    if not candidates:
+        return []
+
+    # Score candidate sentences with TF-IDF cosine similarity + keyword overlap + academic intent clues
+    q_wants_metric = bool(re.search(r"\b(bleu|rouge|f1|accuracy|score|percent|latency|benchmark|result|achieve)\b", question, re.I))
+    q_wants_limit = bool(re.search(r"\b(limit\w*|drawback\w*|weakness\w*|challenge\w*|future|degrade\w*)\b", question, re.I))
+    q_wants_dataset = bool(re.search(r"\b(dataset\w*|corpus|corpora|benchmark\w*|experiment\w*|evaluat\w*|split\w*)\b", question, re.I))
+
+    try:
+        vec = TfidfVectorizer(stop_words="english", ngram_range=(1, 2))
+        mat = vec.fit_transform(candidates)
+        q_vec = vec.transform([question])
+        tfidf_sims = cosine_similarity(q_vec, mat).flatten()
+    except Exception:
+        tfidf_sims = [0.0] * len(candidates)
+
+    scored: List[tuple[float, int, str]] = []
+    for idx, sent in enumerate(candidates):
+        s_terms = set(re.findall(r"[a-zA-Z0-9]{3,}", sent.lower()))
+        overlap = len(q_terms & s_terms)
+        intent_boost = 0.0
+        if q_wants_metric and re.search(r"\d+(?:\.\d+)?|\b(?:bleu|rouge|f1|accuracy|outperform)\b", sent, re.I):
+            intent_boost += 0.9
+        if q_wants_limit and re.search(r"\b(however|degrade\w*|limit\w*|challenge\w*|struggle\w*|malformed|shortcoming|future)\b", sent, re.I):
+            intent_boost += 1.4
+        if q_wants_dataset and re.search(r"\b(dataset\w*|benchmark|arxiv|wmt|cnn|squad|validation|split\w*|evaluat\w*)\b", sent, re.I):
+            intent_boost += 0.8
+        total_score = float(tfidf_sims[idx]) * 2.0 + overlap * 0.4 + intent_boost
+        scored.append((total_score, -idx, sent))
+
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [c[2] for c in scored[:max_sentences]]
 
 
 def _build_fallback_answer(question: str, snippets: List[str]) -> str:
@@ -58,8 +85,8 @@ def _build_fallback_answer(question: str, snippets: List[str]) -> str:
         return "No context available in the paper to answer this question."
     top_sentences = _rank_relevant_sentences(question, snippets, max_sentences=2)
     if top_sentences:
-        answer = " ".join(top_sentences)
-        return answer if answer.endswith((".", "!", "?")) else f"{answer}."
+        compressed = [compress_academic_sentence(s, max_words=32) for s in top_sentences]
+        return " ".join(compressed)
     return snippets[0][:240].strip()
 
 

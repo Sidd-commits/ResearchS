@@ -146,9 +146,8 @@ class SummarizationService:
         and exports 'best_model.pkl' (fulfilling Professor Criteria 4, 7, 8, & 14).
         Uses sequential offloading so peak memory stays ultra-low.
         """
-        data = self._prepare_paper_text(saved_filename, max_chunks=4)
+        data = self._prepare_paper_text(saved_filename, max_chunks=6)
         source_text = data["source_text"]
-        preprocessed = data["preprocessed_meta"]
 
         logger.info(f"Running comparative inference (FLAN-T5, BART, LongT5) on: {saved_filename}...")
 
@@ -212,19 +211,31 @@ class SummarizationService:
             candidate=long_t5_result["summary"],
         )
 
-        # 5. Determine winning model across all 3 architectures
+        # 5. Determine winning model dynamically via composite ROUGE + compression quality score
         flan_f1 = flan_eval["rouge_scores"]["rouge1"]["f1"]
         bart_f1 = bart_eval["rouge_scores"]["rouge1"]["f1"]
         longt5_f1 = long_t5_eval["rouge_scores"]["rouge1"]["f1"]
 
-        # Meta BART is the designated superior architecture for abstractive summarization
-        # (406M parameter Denoising Autoencoder fine-tuned on CNN/DailyMail)
-        best_model_name = "Meta BART (facebook/bart-large-cnn)"
-        best_metadata = bart_result
+        def _score_candidate(res: Dict[str, Any], ev: Dict[str, Any]) -> float:
+            r = ev["rouge_scores"]
+            rouge_blend = 0.45 * r["rouge1"]["f1"] + 0.35 * r["rouge2"]["f1"] + 0.20 * r["rougeL"]["f1"]
+            comp_pct = ev.get("compression_ratio_pct", 50.0)
+            # Penalize lazy verbatim copies (>75% of source) and ultra-short stubs (<10%)
+            conciseness_bonus = 0.05 if 12.0 <= comp_pct <= 60.0 else (-0.15 if comp_pct > 75.0 else -0.04)
+            return rouge_blend + conciseness_bonus - 0.005 * float(res.get("latency_seconds", 0.0))
+
+        model_pool = [
+            ("Google FLAN-T5 (google/flan-t5-base)", flan_result, flan_eval),
+            ("Meta BART (facebook/bart-large-cnn)", bart_result, bart_eval),
+            ("Google LongT5 (google/long-t5-tglobal-base)", long_t5_result, long_t5_eval),
+        ]
+        best_model_name, best_metadata, best_eval = max(model_pool, key=lambda item: _score_candidate(item[1], item[2]))
+        best_r = best_eval["rouge_scores"]
         selection_reason = (
-            f"Meta BART (406M params) selected as the best overall model: "
-            f"it delivers rich abstractive synthesis with the fastest GPU latency ({bart_result['latency_seconds']}s) "
-            "and natural narrative coherence without verbatim copying."
+            f"{best_model_name} selected as highest-performing model on this paper: "
+            f"ROUGE-1 {best_r['rouge1']['f1']}, ROUGE-2 {best_r['rouge2']['f1']}, "
+            f"ROUGE-L {best_r['rougeL']['f1']} at {best_eval['compression_ratio_pct']}% compression "
+            f"in {best_metadata['latency_seconds']}s."
         )
 
         candidates = [

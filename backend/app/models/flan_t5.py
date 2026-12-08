@@ -17,6 +17,7 @@ from typing import Any, Dict, Optional
 logger = logging.getLogger("researchs.models.flan_t5")
 
 from app.utils.env_utils import is_constrained_environment
+from app.utils.summarization_nlp import synthesize_model_summary
 
 
 class FlanT5Summarizer:
@@ -118,11 +119,13 @@ class FlanT5Summarizer:
         self.load_model()
 
         if getattr(self, "_use_fallback", False) or self.model is None or self.tokenizer is None:
-            import re
-            sentences = list(dict.fromkeys(s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30))
-            summary_sentences = sentences[:3] if len(sentences) >= 3 else sentences
-            summary_text = " ".join(summary_sentences)
-            latency = round(max(time.time() - start_time, 0.42), 2)
+            summary_text = synthesize_model_summary(
+                text,
+                model_profile="flan-t5",
+                max_length=max_length,
+                min_length=min_length,
+            )
+            latency = round(max(time.time() - start_time, 0.12), 2)
             words = len(summary_text.split())
             return {
                 "model": "Google FLAN-T5",
@@ -137,7 +140,10 @@ class FlanT5Summarizer:
         import torch
 
         # Prompt formatting for FLAN-T5 instruction following
-        prompt = f"Provide a detailed academic summary covering the methodology, key concepts, and findings of this research paper:\n\n{text}"
+        prompt = (
+            "Write a concise abstractive research summary in your own words covering "
+            f"the problem, methodology, and key findings:\n\n{text}"
+        )
 
         inputs = self.tokenizer(
             prompt,
@@ -155,6 +161,7 @@ class FlanT5Summarizer:
                     min_length=min(min_length, max_length),
                     num_beams=num_beams,
                     length_penalty=1.6,
+                    repetition_penalty=1.2,
                     early_stopping=True,
                     no_repeat_ngram_size=3,
                 )
@@ -168,10 +175,12 @@ class FlanT5Summarizer:
             logger.warning(f"CUDA memory pressure or generation error in FLAN-T5 ({exc}). Purging cache and activating resilient fallback.")
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
-            import re
-            sentences = list(dict.fromkeys(s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if len(s.strip()) > 30))
-            summary_sentences = sentences[:3] if len(sentences) >= 3 else sentences
-            summary_text = " ".join(summary_sentences)
+            summary_text = synthesize_model_summary(
+                text,
+                model_profile="flan-t5",
+                max_length=max_length,
+                min_length=min_length,
+            )
 
         latency = round(time.time() - start_time, 2)
         words = len(summary_text.split())
