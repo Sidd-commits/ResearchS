@@ -46,6 +46,14 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 90000) {
   }
 }
 
+async function extractApiError(response, fallbackMsg) {
+  const errorData = await response.json().catch(() => ({}));
+  if (response.status === 404 && errorData.detail?.includes("not found")) {
+    return "This paper session expired after a cloud server restart. Please re-upload your PDF or re-import from arXiv.";
+  }
+  return errorData.detail || fallbackMsg;
+}
+
 function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [arxivLoading, setArxivLoading] = useState(false);
@@ -193,7 +201,7 @@ function App() {
     setUploadLoading(true);
     setUploadError("");
     try {
-      const response = await fetchWithTimeout(`${API_BASE}/sample-paper`, {}, 20000);
+      const response = await fetchWithTimeout(`${API_BASE}/sample-paper`, {}, 65000);
       if (!response.ok) {
         throw new Error("Could not load sample research paper from server.");
       }
@@ -226,7 +234,7 @@ function App() {
       const response = await fetchWithTimeout(
         `${API_BASE}/search-arxiv?query=${encodeURIComponent(cleaned)}`,
         {},
-        20000
+        65000
       );
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
@@ -259,11 +267,10 @@ function App() {
           published: paper.published,
           arxiv_id: paper.arxiv_id,
         }),
-      }, 30000);
+      }, 65000);
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.detail || "Failed to import arXiv paper.");
+        throw new Error(await extractApiError(response, "Failed to import arXiv paper."));
       }
 
       const importedPaper = await response.json();
@@ -353,11 +360,10 @@ function App() {
       const response = await fetchWithTimeout(`${API_BASE}/upload-pdf`, {
         method: "POST",
         body: formData,
-      }, 45000);
+      }, 65000);
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.detail || "Failed to upload and validate PDF.");
+        throw new Error(await extractApiError(response, "Failed to upload and validate PDF."));
       }
 
       const result = await response.json();
@@ -417,8 +423,7 @@ function App() {
       );
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.detail || "Model comparison failed.");
+        throw new Error(await extractApiError(response, "Model comparison failed."));
       }
 
       const data = await response.json();
@@ -443,8 +448,7 @@ function App() {
       );
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.detail || "Summarization failed.");
+        throw new Error(await extractApiError(response, "Summarization failed."));
       }
 
       const data = await response.json();
@@ -537,8 +541,7 @@ function App() {
       );
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.detail || "Failed to generate answer.");
+        throw new Error(await extractApiError(response, "Failed to generate answer."));
       }
 
       const data = await response.json();
