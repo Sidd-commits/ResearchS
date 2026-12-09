@@ -96,7 +96,11 @@ def validate_saved_filename(saved_filename: str) -> str:
     if not resolved.is_relative_to(UPLOAD_DIR.resolve()):
         raise HTTPException(status_code=400, detail="Path traversal detected.")
     if not resolved.exists():
-        raise HTTPException(status_code=404, detail=f"Paper '{clean_name}' not found.")
+        # Auto-regenerate the built-in benchmark sample paper if Render ephemeral disk restarted
+        if clean_name == "1912ba7c_scientific_embeddings.pdf":
+            _ensure_sample_pdf_exists(resolved)
+        else:
+            raise HTTPException(status_code=404, detail=f"Paper '{clean_name}' not found.")
     return clean_name
 
 @app.api_route("/", methods=["GET", "HEAD"])
