@@ -35,7 +35,9 @@ class SummarizationService:
 
     def _prepare_paper_text(self, saved_filename: str, max_chunks: int = 3) -> Dict[str, Any]:
         """Loads and preprocessed the research paper text from storage."""
-        file_path = UPLOAD_DIR / os.path.basename(saved_filename)
+        file_path = (UPLOAD_DIR / os.path.basename(saved_filename)).resolve()
+        if not file_path.is_relative_to(UPLOAD_DIR.resolve()):
+            raise ValueError("Invalid paper path.")
         if not file_path.exists():
             raise FileNotFoundError(f"Research paper not found in uploads: {saved_filename}")
 
@@ -52,11 +54,15 @@ class SummarizationService:
             selected_chunks = chunks[:max_chunks]
             raw_text = " ".join(c["text"] for c in selected_chunks)
 
-            # Strip author / affiliation header if "Abstract" or "Introduction" appears in leading text
+            # Strip author / affiliation header only when an explicit section label appears near top
             import re
-            match = re.search(r'\b(abstract|introduction)\b', raw_text, re.IGNORECASE)
-            if match and match.start() < 1200:
-                source_text = raw_text[match.start():]
+            match = re.search(
+                r'\b(?:abstract(?:\s*(?:&|and)\s*(?:introduction|key\s+methodology))?|1\.\s*introduction)\s*[:\n]',
+                raw_text[:1000],
+                re.IGNORECASE,
+            )
+            if match:
+                source_text = raw_text[match.end():].strip() or raw_text
             else:
                 source_text = raw_text
 
@@ -137,7 +143,7 @@ class SummarizationService:
     def compare_models(
         self,
         saved_filename: str,
-        max_length: int = 180,
+        max_length: int = 160,
         min_length: int = 40,
     ) -> Dict[str, Any]:
         """
@@ -252,10 +258,18 @@ class SummarizationService:
             model_metadata=best_metadata,
         )
 
+        modes = {
+            flan_result.get("execution_mode", "unknown"),
+            bart_result.get("execution_mode", "unknown"),
+            long_t5_result.get("execution_mode", "unknown"),
+        }
+        overall_mode = "neural_transformer" if modes == {"neural_transformer"} else ("semantic_fallback" if modes == {"semantic_fallback"} else "mixed")
+
         return {
             "status": "success",
             "paper_filename": saved_filename,
             "source_word_count": len(source_text.split()),
+            "execution_mode": overall_mode,
             "models": {
                 "flan_t5": flan_result,
                 "bart": bart_result,
@@ -273,6 +287,8 @@ class SummarizationService:
                 "cross_model_agreement_bart_longt5_rouge1_f1": agreement_bart_longt5["rouge1"]["f1"],
                 "best_overall_model": best_model_name,
                 "selection_reason": selection_reason,
+                "evaluation_basis": "source_text_coverage",
+                "execution_mode": overall_mode,
                 "best_model_pkl_saved": os.path.basename(pkl_path),
             },
         }

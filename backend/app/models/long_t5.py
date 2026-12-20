@@ -69,8 +69,10 @@ class LongT5Summarizer:
                     orig_m = getattr(hf_modeling, "check_torch_load_is_safe", None)
                     orig_u = getattr(hf_utils, "check_torch_load_is_safe", None)
                     try:
-                        hf_modeling.check_torch_load_is_safe = lambda: None
-                        hf_utils.check_torch_load_is_safe = lambda: None
+                        if orig_m is not None:
+                            hf_modeling.check_torch_load_is_safe = lambda: None
+                        if orig_u is not None:
+                            hf_utils.check_torch_load_is_safe = lambda: None
                         try:
                             self.model = AutoModelForSeq2SeqLM.from_pretrained(
                                 self.model_name,
@@ -156,7 +158,7 @@ class LongT5Summarizer:
                 max_length=max_length,
                 min_length=min_length,
             )
-            latency = round(max(time.time() - start_time, 0.18), 2)
+            latency = round(time.time() - start_time, 3)
             words = len(summary_text.split())
             return {
                 "model": "Google LongT5",
@@ -164,13 +166,14 @@ class LongT5Summarizer:
                 "parameters": "~250M",
                 "architecture": "Google LongT5 (Transient Global Attention)",
                 "context_window": 4096,
+                "execution_mode": "semantic_fallback",
+                "mode_note": "Running fast semantic summarization fallback (constrained RAM or model weights unavailable).",
                 "summary": summary_text,
                 "word_count": words,
                 "latency_seconds": latency,
-                "tokens_per_second": round(words / latency, 1) if latency > 0 else 0,
+                "tokens_per_second": round(words / max(latency, 0.001), 1),
             }
 
-        import re
         import torch
 
         # Clean any leading metadata lines (e.g. emails, department affiliations)
@@ -193,6 +196,7 @@ class LongT5Summarizer:
             truncation=True,
         ).to(self.device)
 
+        used_fallback = False
         try:
             with torch.no_grad():
                 summary_ids = self.model.generate(
@@ -216,6 +220,7 @@ class LongT5Summarizer:
             logger.warning(f"CUDA memory pressure or generation error in LongT5 ({exc}). Purging cache and activating resilient fallback.")
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
+            used_fallback = True
             summary_text = synthesize_model_summary(
                 text,
                 model_profile="long-t5",
@@ -227,20 +232,34 @@ class LongT5Summarizer:
         if summary_text.lower().startswith("summarize:"):
             summary_text = summary_text[len("summarize:"):].strip()
 
-        latency = round(time.time() - start_time, 2)
+        latency = round(time.time() - start_time, 3)
         word_count = len(summary_text.split())
 
-        return {
-            "summary": summary_text,
-            "word_count": word_count,
-            "latency_seconds": latency,
-            "model": self.model_name,
+        result = {
+            "model": "Google LongT5",
+            "model_id": self.model_name,
             "parameters": "~250M",
             "context_window": 4096,
             "architecture": "Google LongT5 (Transient Global Attention)",
+            "execution_mode": "semantic_fallback" if used_fallback else "neural_transformer",
             "training_paradigm": "Pretrained Base Foundation Model (C4 Span Pretraining)",
             "scientific_note": "LongT5 scales input encoding to 4,096 tokens via TGlobal attention. As an un-fine-tuned base checkpoint, its generation performs factual seq2seq extraction.",
+            "summary": summary_text,
+            "word_count": word_count,
+            "char_count": len(summary_text),
+            "latency_seconds": latency,
+            "tokens_per_second": round(word_count / max(latency, 0.001), 1),
+            "generation_params": {
+                "max_length": max_length,
+                "min_length": min_length,
+                "num_beams": num_beams,
+                "length_penalty": length_penalty,
+                "device": self.device,
+            },
         }
+        if used_fallback:
+            result["mode_note"] = "Fell back to fast semantic summarizer due to runtime memory/generation error."
+        return result
 
 
 long_t5_summarizer = LongT5Summarizer()

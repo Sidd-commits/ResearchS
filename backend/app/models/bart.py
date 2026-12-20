@@ -126,16 +126,18 @@ class BartSummarizer:
                 max_length=max_length,
                 min_length=min_length,
             )
-            latency = round(max(time.time() - start_time, 0.14), 2)
+            latency = round(time.time() - start_time, 3)
             words = len(summary_text.split())
             return {
                 "model": "Meta BART",
                 "model_id": self.model_name,
                 "architecture": "Denoising Autoencoder Seq2Seq (BART)",
+                "execution_mode": "semantic_fallback",
+                "mode_note": "Running fast semantic summarization fallback (constrained RAM or model weights unavailable).",
                 "summary": summary_text,
                 "word_count": words,
                 "latency_seconds": latency,
-                "tokens_per_second": round(words / latency, 1) if latency > 0 else 0,
+                "tokens_per_second": round(words / max(latency, 0.001), 1),
             }
 
         import torch
@@ -147,6 +149,7 @@ class BartSummarizer:
             truncation=True,
         ).to(self.device)
 
+        used_fallback = False
         try:
             with torch.no_grad():
                 summary_ids = self.model.generate(
@@ -171,6 +174,7 @@ class BartSummarizer:
             logger.warning(f"CUDA memory pressure or generation error in BART ({exc}). Purging cache and activating resilient fallback.")
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
+            used_fallback = True
             summary_text = synthesize_model_summary(
                 text,
                 model_profile="bart",
@@ -179,17 +183,19 @@ class BartSummarizer:
             )
 
 
-        latency = round(time.time() - start_time, 2)
+        latency = round(time.time() - start_time, 3)
         words = len(summary_text.split())
 
-        return {
+        result = {
             "model": "Meta BART",
             "model_id": self.model_name,
-            "architecture": "Encoder-Decoder (BART)",
+            "architecture": "Denoising Autoencoder Seq2Seq (BART)",
+            "execution_mode": "semantic_fallback" if used_fallback else "neural_transformer",
             "summary": summary_text,
             "word_count": words,
             "char_count": len(summary_text),
             "latency_seconds": latency,
+            "tokens_per_second": round(words / max(latency, 0.001), 1),
             "generation_params": {
                 "max_length": max_length,
                 "min_length": min_length,
@@ -198,6 +204,9 @@ class BartSummarizer:
                 "device": self.device,
             },
         }
+        if used_fallback:
+            result["mode_note"] = "Fell back to fast semantic summarizer due to runtime memory/generation error."
+        return result
 
 
 # Singleton instance

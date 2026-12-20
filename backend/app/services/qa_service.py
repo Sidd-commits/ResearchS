@@ -136,7 +136,14 @@ class QAService:
         # Step 1: Lexical & semantic chunk retrieval via cached TF-IDF index
         try:
             stat = file_path.stat()
-            tfidf_key = (str(file_path.resolve()), stat.st_mtime_ns, stat.st_size, len(chunk_texts))
+            tfidf_key = (
+                str(file_path.resolve()),
+                stat.st_mtime_ns,
+                stat.st_size,
+                len(chunk_texts),
+                chunk_texts[0][:64],
+                chunk_texts[-1][-64:],
+            )
             with self._tfidf_lock:
                 cached_index = self._tfidf_cache.get(tfidf_key)
                 if cached_index is not None:
@@ -170,11 +177,42 @@ class QAService:
             score = float(similarities[idx]) if idx < len(similarities) else 0.0
             snippet = chunk_texts[idx]
             retrieved_snippets.append(snippet)
-            referenced_chunks.append({
+            ref_item: Dict[str, Any] = {
                 "chunk_index": int(chunks_meta[idx].get("chunk_index", idx)),
                 "similarity_score": round(score, 3),
                 "preview": snippet[:180] + ("..." if len(snippet) > 180 else ""),
-            })
+            }
+            if chunks_meta[idx].get("page_numbers"):
+                ref_item["page_numbers"] = chunks_meta[idx]["page_numbers"]
+            referenced_chunks.append(ref_item)
+
+        top_sim = referenced_chunks[0]["similarity_score"] if referenced_chunks else 0.0
+        q_terms = {w for w in re.findall(r"[a-zA-Z0-9]{3,}", cleaned_question.lower())}
+        # Ignore ultra-generic question stop-words when verifying topical overlap
+        q_content_terms = q_terms - {
+            "what", "does", "this", "paper", "that", "with", "from", "have", "were", "about",
+            "which", "when", "where", "how", "why", "who", "are", "the", "and", "for", "into",
+            "using", "used", "main", "key", "give", "tell", "explain", "describe", "summarize",
+        }
+        has_any_overlap = bool(
+            q_content_terms
+            and any(term in " ".join(retrieved_snippets).lower() for term in q_content_terms)
+        )
+        if top_sim < 0.02 and q_content_terms and not has_any_overlap:
+            return {
+                "question": cleaned_question,
+                "answer": (
+                    "I could not find relevant information answering that question in the uploaded paper. "
+                    "Try rephrasing with terms or concepts covered in this document."
+                ),
+                "referenced_chunks": [],
+                "context_chunks_used": 0,
+                "top_similarity": 0.0,
+                "latency_seconds": round(time.time() - start_time, 3),
+                "model": "Meta BART (RAG Grounded)",
+                "execution_mode": "no_match",
+                "mode_note": "No matching terms or passages were found in the paper context.",
+            }
 
         # Lead with highest-relevance sentences so BART's bidirectional encoder focuses on question facts
         lead_sentences = _rank_relevant_sentences(cleaned_question, retrieved_snippets, max_sentences=3)
@@ -193,12 +231,15 @@ class QAService:
                     "answer": answer_text,
                     "referenced_chunks": referenced_chunks,
                     "context_chunks_used": len(selected_indices),
-                    "top_similarity": referenced_chunks[0]["similarity_score"] if referenced_chunks else 0.0,
-                    "latency_seconds": round(max(time.time() - start_time, 0.35), 2),
+                    "top_similarity": top_sim,
+                    "latency_seconds": round(time.time() - start_time, 3),
                     "model": "Meta BART (RAG Grounded)",
+                    "execution_mode": "semantic_rag_fallback",
+                    "mode_note": "Grounded sentence synthesis from TF-IDF retrieved chunks (constrained RAM environment).",
                 }
 
             raw_answer = ""
+            used_fallback = False
             try:
                 bart_summarizer.load_model()
 
@@ -209,9 +250,11 @@ class QAService:
                         "answer": answer_text,
                         "referenced_chunks": referenced_chunks,
                         "context_chunks_used": len(selected_indices),
-                        "top_similarity": referenced_chunks[0]["similarity_score"] if referenced_chunks else 0.0,
-                        "latency_seconds": round(max(time.time() - start_time, 0.35), 2),
+                        "top_similarity": top_sim,
+                        "latency_seconds": round(time.time() - start_time, 3),
                         "model": "Meta BART (RAG Grounded)",
+                        "execution_mode": "semantic_rag_fallback",
+                        "mode_note": "Grounded sentence synthesis from TF-IDF retrieved chunks (model weights unavailable).",
                     }
 
                 import torch
@@ -250,6 +293,7 @@ class QAService:
                     logger.warning(f"CUDA memory pressure or generation error in QAService BART ({exc}). Falling back to extracted context.")
                     if torch.cuda.is_available():
                         torch.cuda.empty_cache()
+                    used_fallback = True
                     raw_answer = _build_fallback_answer(cleaned_question, retrieved_snippets)
 
             finally:
@@ -257,19 +301,24 @@ class QAService:
                 bart_summarizer.unload_model()
 
         if not raw_answer:
+            used_fallback = True
             raw_answer = _build_fallback_answer(cleaned_question, retrieved_snippets)
 
-        latency = round(time.time() - start_time, 2)
+        latency = round(time.time() - start_time, 3)
 
-        return {
+        response: Dict[str, Any] = {
             "question": cleaned_question,
             "answer": raw_answer,
             "referenced_chunks": referenced_chunks,
             "context_chunks_used": len(selected_indices),
-            "top_similarity": referenced_chunks[0]["similarity_score"] if referenced_chunks else 0.0,
+            "top_similarity": top_sim,
             "latency_seconds": latency,
-            "model": bart_summarizer.model_name,
+            "model": "Meta BART (RAG Grounded)" if used_fallback else f"Meta BART ({bart_summarizer.model_name})",
+            "execution_mode": "semantic_rag_fallback" if used_fallback else "neural_bart",
         }
+        if used_fallback:
+            response["mode_note"] = "Fell back to grounded TF-IDF synthesis due to runtime memory/generation error."
+        return response
 
 
 qa_service = QAService()

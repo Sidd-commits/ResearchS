@@ -49,7 +49,8 @@ def is_constrained_environment() -> bool:
     ]:
         try:
             if os.path.exists(cgroup_file):
-                raw = open(cgroup_file, "r").read().strip()
+                with open(cgroup_file, "r", encoding="utf-8") as cf:
+                    raw = cf.read().strip()
                 if raw and raw != "max":
                     limit = int(raw)
                     # If limit is set and under 2GB (2 * 1024 * 1024 * 1024 bytes)

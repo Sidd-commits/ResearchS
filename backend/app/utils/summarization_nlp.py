@@ -81,16 +81,23 @@ def extract_clean_sentences(text: str) -> List[str]:
     raw_sentences = re.split(r"(?<=[.!?])\s+", body)
     seen: set[str] = set()
     cleaned: List[str] = []
-    for raw in raw_sentences:
+    for idx, raw in enumerate(raw_sentences):
         sent = re.sub(r"\s+", " ", raw).strip()
-        # Strip inline paper title/author/abstract header preamble glued onto the opening sentence
-        sent = re.sub(
-            r"^.{0,500}?\b(?:Abstract(?:\s*(?:&|and)\s*(?:Introduction|Key\s+Methodology))?|Key\s+Methodology|Introduction)\s*:?\s*",
-            "",
-            sent,
-            flags=re.I,
-        ).strip()
-        sent = re.sub(r"^(?:arXiv\s+Pre-?print:.*?(?:Recent|\d{4}-\d{2}-\d{2})\s*)", "", sent, flags=re.I).strip()
+        # Only strip glued header/abstract preambles from the opening sentence (never mid-paper prose)
+        if idx == 0:
+            sent = re.sub(
+                r"^.{0,500}?\b(?:Abstract(?:\s*(?:&|and)\s*(?:Introduction|Key\s+Methodology))?|Key\s+Methodology)\s*:\s*",
+                "",
+                sent,
+                flags=re.I,
+            ).strip()
+            sent = re.sub(
+                r"^(?:arXiv\s+Pre-?print:.*?(?:Recent|\d{4}-\d{2}-\d{2})\s*)",
+                "",
+                sent,
+                flags=re.I,
+            ).strip()
+            sent = re.sub(r"^(?:\d+\.\s*)?Introduction\s*[:.]?\s+", "", sent, flags=re.I).strip()
         if not is_content_sentence(sent):
             continue
         key = sent.lower()

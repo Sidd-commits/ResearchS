@@ -12,6 +12,7 @@ Handles:
 from __future__ import annotations
 
 from collections import OrderedDict
+import copy
 import io
 import logging
 import os
@@ -63,6 +64,8 @@ class PDFService:
 
         try:
             return self._extract_with_pymupdf(path)
+        except PDFPreprocessingError:
+            raise
         except Exception as pymupdf_err:
             logger.warning(
                 f"PyMuPDF extraction failed for {path.name}: {pymupdf_err}. "
@@ -70,6 +73,8 @@ class PDFService:
             )
             try:
                 return self._extract_with_pypdf(path)
+            except PDFPreprocessingError:
+                raise
             except Exception as pypdf_err:
                 raise PDFPreprocessingError(
                     f"Failed to extract text using both PyMuPDF ({pymupdf_err}) "
@@ -103,10 +108,13 @@ class PDFService:
                 if text_stripped:
                     full_text_parts.append(text_stripped)
 
+            total_pages = len(doc)
             raw_text = "\n\n".join(full_text_parts)
             return {
                 "extractor": "PyMuPDF",
-                "page_count": len(doc),
+                "page_count": total_pages,
+                "pages_processed": page_limit,
+                "truncated": total_pages > page_limit,
                 "raw_text": raw_text,
                 "raw_char_count": len(raw_text),
                 "raw_word_count": len(raw_text.split()),
@@ -139,10 +147,14 @@ class PDFService:
             if text_stripped:
                 full_text_parts.append(text_stripped)
 
+        total_pages = len(reader.pages)
+        pages_processed = min(total_pages, MAX_PDF_PAGES)
         raw_text = "\n\n".join(full_text_parts)
         return {
             "extractor": "PyPDF",
-            "page_count": len(reader.pages),
+            "page_count": total_pages,
+            "pages_processed": pages_processed,
+            "truncated": total_pages > pages_processed,
             "raw_text": raw_text,
             "raw_char_count": len(raw_text),
             "raw_word_count": len(raw_text.split()),
@@ -281,17 +293,70 @@ class PDFService:
 
         return chunks
 
-    def _format_chunk(self, index: int, text: str) -> Dict[str, Any]:
+    def _format_chunk(
+        self,
+        index: int,
+        text: str,
+        page_numbers: Optional[List[int]] = None,
+    ) -> Dict[str, Any]:
         words = text.split()
         # Rough token estimate: ~1 token per 4 chars or ~1.3 tokens per word in English
         est_tokens = max(1, round(len(text) / 4))
-        return {
+        chunk: Dict[str, Any] = {
             "chunk_index": index,
             "text": text,
             "char_count": len(text),
             "word_count": len(words),
             "estimated_tokens": est_tokens,
         }
+        if page_numbers:
+            chunk["page_numbers"] = page_numbers
+        return chunk
+
+    def _assign_page_numbers(
+        self,
+        chunks: List[Dict[str, Any]],
+        page_records: List[Dict[str, Any]],
+    ) -> None:
+        """Annotates each chunk with the PDF page number(s) contributing to its text."""
+        if not chunks or not page_records:
+            return
+        # Build normalized per-page character ranges once in document order
+        norm_spans: List[Tuple[int, int, int]] = []
+        norm_pages: List[str] = []
+        norm_cursor = 0
+        for rec in page_records:
+            p_norm = re.sub(r"\s+", " ", self.clean_text(rec.get("text", ""))).strip()
+            if not p_norm:
+                continue
+            s = norm_cursor
+            e = norm_cursor + len(p_norm)
+            norm_spans.append((s, e, int(rec["page_number"])))
+            norm_pages.append(p_norm)
+            norm_cursor = e + 1  # matches single-space join
+        if not norm_spans:
+            return
+
+        joined_norm = " ".join(norm_pages)
+
+        search_pos = 0
+        for chunk in chunks:
+            c_norm = re.sub(r"\s+", " ", chunk.get("text", "")).strip()
+            if not c_norm:
+                continue
+            idx = joined_norm.find(c_norm, max(0, search_pos - len(c_norm)))
+            if idx == -1:
+                idx = joined_norm.find(c_norm)
+            if idx == -1:
+                probe = c_norm[: min(80, len(c_norm))]
+                idx = joined_norm.find(probe, max(0, search_pos - 400))
+            if idx == -1:
+                continue
+            c_end = idx + len(c_norm)
+            search_pos = idx + max(1, len(c_norm) // 3)
+            pages = [p_num for s, e, p_num in norm_spans if e > idx and s < c_end]
+            if pages:
+                chunk["page_numbers"] = pages
 
     # =========================================================================
     # COMPLETE PREPROCESSING PIPELINE
@@ -324,7 +389,7 @@ class PDFService:
             cached = self._process_cache.get(cache_key)
             if cached is not None:
                 self._process_cache.move_to_end(cache_key)
-                return dict(cached)
+                return copy.deepcopy(cached)
 
         extracted = self.extract_text(path)
         raw_text = extracted["raw_text"]
@@ -335,6 +400,7 @@ class PDFService:
             chunk_size=target_size,
             chunk_overlap=overlap,
         )
+        self._assign_page_numbers(chunks, extracted.get("pages", []))
 
         cleaned_word_count = len(cleaned_text.split())
         cleaned_char_count = len(cleaned_text)
@@ -347,6 +413,8 @@ class PDFService:
             "filename": path.name,
             "extractor": extracted["extractor"],
             "page_count": extracted["page_count"],
+            "pages_processed": extracted.get("pages_processed", extracted["page_count"]),
+            "truncated": extracted.get("truncated", False),
             "raw_metrics": {
                 "character_count": extracted["raw_char_count"],
                 "word_count": extracted["raw_word_count"],
@@ -373,7 +441,7 @@ class PDFService:
             while len(self._process_cache) > self._max_cache_entries:
                 self._process_cache.popitem(last=False)
 
-        return dict(result)
+        return copy.deepcopy(result)
 
 
 # Singleton instance for easy import across the application
