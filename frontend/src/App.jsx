@@ -56,6 +56,8 @@ async function extractApiError(response, fallbackMsg) {
 
 function App() {
   const [searchQuery, setSearchQuery] = useState("");
+  const [lastSearchedQuery, setLastSearchedQuery] = useState("");
+  const [arxivFallbackUsed, setArxivFallbackUsed] = useState(false);
   const [arxivLoading, setArxivLoading] = useState(false);
   const [arxivResults, setArxivResults] = useState([]);
   const [arxivError, setArxivError] = useState("");
@@ -65,8 +67,10 @@ function App() {
   const workspaceRef = useRef(null);
   const promptCardRef = useRef(null);
   const chatEndRef = useRef(null);
+  const paperSessionRef = useRef(0);
 
   const [uploadLoading, setUploadLoading] = useState(false);
+  const [uploadStageText, setUploadStageText] = useState("Processing PDF...");
   const [uploadedPaper, setUploadedPaper] = useState(null);
   const [pendingActionPrompt, setPendingActionPrompt] = useState(null);
   const [uploadError, setUploadError] = useState("");
@@ -198,7 +202,9 @@ function App() {
 
   // Explicit Demo Paper Loader (only runs when user clicks "Demo Paper")
   const loadDemoPaperExplicit = async () => {
+    const sessionId = ++paperSessionRef.current;
     setUploadLoading(true);
+    setUploadStageText("Loading demo research paper...");
     setUploadError("");
     try {
       const response = await fetchWithTimeout(`${API_BASE}/sample-paper`, {}, 65000);
@@ -206,14 +212,19 @@ function App() {
         throw new Error("Could not load sample research paper from server.");
       }
       const data = await response.json();
+      if (paperSessionRef.current !== sessionId) return null;
       setUploadedPaper(data);
       setPendingActionPrompt(null);
       return data;
     } catch (err) {
-      setUploadError(err.message || "Failed to load sample paper.");
+      if (paperSessionRef.current === sessionId) {
+        setUploadError(err.message || "Failed to load sample paper.");
+      }
       throw err;
     } finally {
-      setUploadLoading(false);
+      if (paperSessionRef.current === sessionId) {
+        setUploadLoading(false);
+      }
     }
   };
 
@@ -229,6 +240,7 @@ function App() {
     setArxivLoading(true);
     setArxivError("");
     setArxivResults([]);
+    setArxivFallbackUsed(false);
 
     try {
       const response = await fetchWithTimeout(
@@ -241,6 +253,8 @@ function App() {
         throw new Error(errorData.detail || "Failed to fetch research papers from arXiv.");
       }
       const data = await response.json();
+      setLastSearchedQuery(data.query || cleaned);
+      setArxivFallbackUsed(Boolean(data.fallback_used));
       setArxivResults(data.papers || []);
     } catch (err) {
       setArxivError(err.message || "Failed to search arXiv. Ensure backend is running.");
@@ -251,10 +265,12 @@ function App() {
 
   // 2. Select & Import arXiv Paper (Directly Analyzes That Specific Paper)
   const handleSelectArxivPaper = async (paper, mode = "compare") => {
+    const sessionId = ++paperSessionRef.current;
     setUploadLoading(true);
+    setUploadStageText("Importing arXiv paper and preprocessing text...");
     setUploadError("");
     setArxivError("");
-    showToast(`Importing paper: "${paper.title.slice(0, 32)}..."`);
+    showToast(`Importing paper: "${(paper.title || "Paper").slice(0, 32)}..."`);
 
     try {
       const response = await fetchWithTimeout(`${API_BASE}/import-arxiv-paper`, {
@@ -274,6 +290,7 @@ function App() {
       }
 
       const importedPaper = await response.json();
+      if (paperSessionRef.current !== sessionId) return;
       setUploadedPaper(importedPaper);
       setPendingActionPrompt(null);
       setModelComparisonResult(null);
@@ -289,16 +306,20 @@ function App() {
       }, 120);
 
       if (mode === "compare") {
-        await runComparisonOnFilename(importedPaper.saved_filename);
+        await runComparisonOnFilename(importedPaper.saved_filename, sessionId);
       } else if (mode === "single") {
-        await runSingleSummaryOnFilename(importedPaper.saved_filename, singleModel);
+        await runSingleSummaryOnFilename(importedPaper.saved_filename, singleModel, sessionId);
       } else {
         showToast("Paper ready for Q&A chat!");
       }
     } catch (err) {
-      setUploadError(err.message || "Failed to process arXiv paper.");
+      if (paperSessionRef.current === sessionId) {
+        setUploadError(err.message || "Failed to process arXiv paper.");
+      }
     } finally {
-      setUploadLoading(false);
+      if (paperSessionRef.current === sessionId) {
+        setUploadLoading(false);
+      }
     }
   };
 
@@ -306,6 +327,7 @@ function App() {
   const handleLoadDemoPaper = async () => {
     try {
       const data = await loadDemoPaperExplicit();
+      if (!data) return null;
       setModelComparisonResult(null);
       setSingleSummaryResult(null);
       setSummaryError("");
@@ -343,7 +365,9 @@ function App() {
       return;
     }
 
+    const sessionId = ++paperSessionRef.current;
     setUploadLoading(true);
+    setUploadStageText(`Uploading & extracting "${file.name.slice(0, 38)}"...`);
     setUploadError("");
     setUploadedPaper(null);
     setModelComparisonResult(null);
@@ -367,6 +391,7 @@ function App() {
       }
 
       const result = await response.json();
+      if (paperSessionRef.current !== sessionId) return;
       setUploadedPaper(result);
       setPendingActionPrompt(null);
       showToast(`Uploaded: ${result.filename}`);
@@ -374,9 +399,13 @@ function App() {
         workspaceRef.current?.scrollIntoView({ behavior: "smooth" });
       }, 150);
     } catch (err) {
-      setUploadError(err.message || "Failed to connect to backend server.");
+      if (paperSessionRef.current === sessionId) {
+        setUploadError(err.message || "Failed to connect to backend server.");
+      }
     } finally {
-      setUploadLoading(false);
+      if (paperSessionRef.current === sessionId) {
+        setUploadLoading(false);
+      }
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
@@ -412,7 +441,7 @@ function App() {
   };
 
   // Internal executor for comparison
-  const runComparisonOnFilename = async (filename) => {
+  const runComparisonOnFilename = async (filename, sessionId = paperSessionRef.current) => {
     setModelSummarizing(true);
     setSummaryError("");
     try {
@@ -427,17 +456,22 @@ function App() {
       }
 
       const data = await response.json();
+      if (paperSessionRef.current !== sessionId) return;
       setModelComparisonResult(data);
       showToast("Comparison complete! FLAN-T5, BART, and LongT5 evaluated.");
     } catch (err) {
-      setSummaryError(err.message || "Failed to run transformer inference.");
+      if (paperSessionRef.current === sessionId) {
+        setSummaryError(err.message || "Failed to run transformer inference.");
+      }
     } finally {
-      setModelSummarizing(false);
+      if (paperSessionRef.current === sessionId) {
+        setModelSummarizing(false);
+      }
     }
   };
 
   // Internal executor for single summary
-  const runSingleSummaryOnFilename = async (filename, modelType) => {
+  const runSingleSummaryOnFilename = async (filename, modelType, sessionId = paperSessionRef.current) => {
     setSingleSummarizing(true);
     setSingleSummaryError("");
     try {
@@ -452,13 +486,18 @@ function App() {
       }
 
       const data = await response.json();
+      if (paperSessionRef.current !== sessionId) return;
       setSingleSummaryResult(data);
       const modelDisplayName = modelType === "flan-t5" ? "FLAN-T5" : modelType === "long-t5" ? "LongT5" : "BART";
       showToast(`${modelDisplayName} summary generated!`);
     } catch (err) {
-      setSingleSummaryError(err.message || "Failed to generate summary.");
+      if (paperSessionRef.current === sessionId) {
+        setSingleSummaryError(err.message || "Failed to generate summary.");
+      }
     } finally {
-      setSingleSummarizing(false);
+      if (paperSessionRef.current === sessionId) {
+        setSingleSummarizing(false);
+      }
     }
   };
 
@@ -518,6 +557,7 @@ function App() {
       return;
     }
 
+    const sessionId = paperSessionRef.current;
     const userMsg = {
       id: messageIdRef.current++,
       role: "user",
@@ -545,6 +585,7 @@ function App() {
       }
 
       const data = await response.json();
+      if (paperSessionRef.current !== sessionId) return;
       const assistantMsg = {
         id: messageIdRef.current++,
         role: "assistant",
@@ -552,16 +593,21 @@ function App() {
         referenced_chunks: data.referenced_chunks || [],
         latency_seconds: data.latency_seconds,
         model: data.model,
+        execution_mode: data.execution_mode,
+        mode_note: data.mode_note,
       };
 
       setChatMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
+      if (paperSessionRef.current !== sessionId) return;
       // Roll back the unsent user message and preserve manual input on failure so user can retry cleanly
       setChatMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
       if (!presetQuestion) setChatInput(query);
       setChatError(err.message || "Failed to answer question.");
     } finally {
-      setChatLoading(false);
+      if (paperSessionRef.current === sessionId) {
+        setChatLoading(false);
+      }
     }
   };
 
@@ -714,16 +760,35 @@ function App() {
           {arxivResults.length > 0 && (
             <div className="arxiv-results-panel">
               <div className="arxiv-results-header">
-                <h3>Papers found on arXiv for "{searchQuery}" ({arxivResults.length})</h3>
-                <button onClick={() => setArxivResults([])}><X size={14} /> Close</button>
+                <h3>Papers found for "{lastSearchedQuery || searchQuery}" ({arxivResults.length})</h3>
+                <button onClick={() => { setArxivResults([]); setArxivFallbackUsed(false); }}><X size={14} /> Close</button>
               </div>
+              {arxivFallbackUsed && (
+                <div className="upload-error-banner" style={{ marginTop: "8px", marginBottom: "12px", background: "rgba(251, 191, 36, 0.1)", borderColor: "rgba(251, 191, 36, 0.35)", color: "#fde68a" }}>
+                  <AlertTriangle size={14} />
+                  <span>Live arXiv API was unreachable or timed out — showing curated benchmark papers instead.</span>
+                </div>
+              )}
               <div className="arxiv-cards-grid">
                 {arxivResults.map((paper, idx) => (
-                  <div key={idx} className="arxiv-card">
-                    <span className="arxiv-date">
-                      <Calendar size={11} style={{ display: "inline", verticalAlign: "middle", marginRight: "4px" }} />
-                      {paper.published}
-                    </span>
+                  <div key={paper.arxiv_id || idx} className="arxiv-card">
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                      <span className="arxiv-date">
+                        <Calendar size={11} style={{ display: "inline", verticalAlign: "middle", marginRight: "4px" }} />
+                        {paper.published}
+                      </span>
+                      {paper.arxiv_url && paper.arxiv_url.startsWith("https://arxiv.org/") && (
+                        <a
+                          href={paper.arxiv_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{ fontSize: "11px", color: "#93c5fd", textDecoration: "underline" }}
+                          title="Open original paper on arXiv.org"
+                        >
+                          arXiv ↗
+                        </a>
+                      )}
+                    </div>
                     <h4>{paper.title || "Untitled"}</h4>
                     <p className="arxiv-authors">By {(paper.authors && paper.authors.length > 0) ? paper.authors.join(", ") : "Unknown Authors"}</p>
                     <p className="arxiv-abstract">{(paper.summary || "No abstract available.").slice(0, 180)}...</p>
@@ -826,7 +891,7 @@ function App() {
           {uploadLoading && (
             <div className="upload-loading-banner">
               <span className="spinner"></span>
-              Extracting text and chunking with PyMuPDF...
+              {uploadStageText}
             </div>
           )}
 
@@ -891,24 +956,34 @@ function App() {
                   <p>
                     Size: <strong>{uploadedPaper.file_size_kb} KB</strong>
                     {uploadedPaper.preprocessing?.page_count ? (
-                      <> • Pages: <strong>{uploadedPaper.preprocessing.page_count}</strong></>
+                      <>
+                        {" "}• Pages: <strong>
+                          {uploadedPaper.preprocessing.truncated
+                            ? `${uploadedPaper.preprocessing.page_count} (first ${uploadedPaper.preprocessing.pages_processed || 150} processed)`
+                            : uploadedPaper.preprocessing.page_count}
+                        </strong>
+                      </>
                     ) : null}
                     {" "}• Status:{" "}
                     <span className="success-tag">
                       <Check size={12} style={{ display: "inline", verticalAlign: "middle", marginRight: "3px" }} />
-                      Extracted & Preprocessed (PyMuPDF)
+                      Extracted & Preprocessed ({uploadedPaper.preprocessing?.extractor || "PDF Parser"})
                     </span>
                   </p>
                 </div>
                 <button
                   className="clear-paper-button"
                   onClick={() => {
+                    paperSessionRef.current += 1;
                     setUploadedPaper(null);
                     setShowPreprocessedDetails(false);
                     setModelComparisonResult(null);
                     setSingleSummaryResult(null);
                     setSummaryError("");
                     setSingleSummaryError("");
+                    setModelSummarizing(false);
+                    setSingleSummarizing(false);
+                    setChatLoading(false);
                     setChatMessages([]);
                     setChatError("");
                   }}
@@ -1107,9 +1182,13 @@ function App() {
                                 </div>
 
                                 <div className="model-card-metrics">
-                                  <div className="metric-chip" title="ROUGE-1 F1: Unigram lexical overlap">
+                                  <div className="metric-chip" title="ROUGE-1 F1: Unigram lexical overlap against source text">
                                     <span className="chip-label">ROUGE-1</span>
                                     <span className="chip-val">{modelComparisonResult.models.flan_t5.evaluation?.rouge_scores?.rouge1?.f1 ?? "—"}</span>
+                                  </div>
+                                  <div className="metric-chip" title="ROUGE-2 F1: Bigram overlap">
+                                    <span className="chip-label">ROUGE-2</span>
+                                    <span className="chip-val">{modelComparisonResult.models.flan_t5.evaluation?.rouge_scores?.rouge2?.f1 ?? "—"}</span>
                                   </div>
                                   <div className="metric-chip" title="Summary word count">
                                     <span className="chip-label">WORDS</span>
@@ -1142,9 +1221,13 @@ function App() {
                                 </div>
 
                                 <div className="model-card-metrics">
-                                  <div className="metric-chip" title="ROUGE-1 F1: Unigram lexical overlap">
+                                  <div className="metric-chip" title="ROUGE-1 F1: Unigram lexical overlap against source text">
                                     <span className="chip-label">ROUGE-1</span>
                                     <span className="chip-val highlight-green">{modelComparisonResult.models.bart.evaluation?.rouge_scores?.rouge1?.f1 ?? "—"}</span>
+                                  </div>
+                                  <div className="metric-chip" title="ROUGE-2 F1: Bigram overlap">
+                                    <span className="chip-label">ROUGE-2</span>
+                                    <span className="chip-val highlight-green">{modelComparisonResult.models.bart.evaluation?.rouge_scores?.rouge2?.f1 ?? "—"}</span>
                                   </div>
                                   <div className="metric-chip" title="Summary word count">
                                     <span className="chip-label">WORDS</span>
@@ -1177,9 +1260,13 @@ function App() {
                                 </div>
 
                                 <div className="model-card-metrics">
-                                  <div className="metric-chip" title="ROUGE-1 F1: Unigram lexical overlap">
+                                  <div className="metric-chip" title="ROUGE-1 F1: Unigram lexical overlap against source text">
                                     <span className="chip-label">ROUGE-1</span>
                                     <span className="chip-val highlight-blue">{modelComparisonResult.models.long_t5.evaluation?.rouge_scores?.rouge1?.f1 ?? "—"}</span>
+                                  </div>
+                                  <div className="metric-chip" title="ROUGE-2 F1: Bigram overlap">
+                                    <span className="chip-label">ROUGE-2</span>
+                                    <span className="chip-val highlight-blue">{modelComparisonResult.models.long_t5.evaluation?.rouge_scores?.rouge2?.f1 ?? "—"}</span>
                                   </div>
                                   <div className="metric-chip" title="Summary word count">
                                     <span className="chip-label">WORDS</span>
@@ -1195,6 +1282,10 @@ function App() {
                             <span>Agreement FLAN-T5 ↔ BART: <strong>{modelComparisonResult.comparison.cross_model_agreement_rouge1_f1 ?? "—"}</strong></span>
                             <span>Agreement BART ↔ LongT5: <strong>{modelComparisonResult.comparison.cross_model_agreement_bart_longt5_rouge1_f1 ?? "—"}</strong></span>
                             <span>Source Words Analyzed: <strong>{modelComparisonResult.source_word_count}</strong></span>
+                            <span>ROUGE Basis: <strong>Source-text coverage</strong></span>
+                            {modelComparisonResult.execution_mode === "semantic_fallback" && (
+                              <span style={{ color: "#fde68a" }}>Mode: <strong>Fast Semantic Fallback (constrained RAM)</strong></span>
+                            )}
                           </div>
                         </div>
                       )}
@@ -1304,26 +1395,31 @@ function App() {
 
                           {singleSummaryResult.scientific_note && (
                             <div className="model-scientific-note">
-                              <strong>💡 Architecture Insight:</strong> {singleSummaryResult.scientific_note}
+                              <strong>Architecture Insight:</strong> {singleSummaryResult.scientific_note}
+                            </div>
+                          )}
+                          {singleSummaryResult.execution_mode === "semantic_fallback" && singleSummaryResult.mode_note && (
+                            <div className="model-scientific-note" style={{ borderColor: "rgba(251, 191, 36, 0.3)", color: "#fde68a" }}>
+                              <strong>Execution Mode:</strong> {singleSummaryResult.mode_note}
                             </div>
                           )}
 
                           <div className="eval-metrics-row" style={{ marginTop: "14px" }}>
                             <div className="metric-chip" title="ROUGE-1 F1">
                               <span className="chip-label">ROUGE-1 F1</span>
-                              <span className="chip-val">{singleSummaryResult.evaluation?.rouge_scores?.rouge1?.f1 || "—"}</span>
+                              <span className="chip-val">{singleSummaryResult.evaluation?.rouge_scores?.rouge1?.f1 ?? "—"}</span>
                             </div>
                             <div className="metric-chip" title="ROUGE-2 F1">
                               <span className="chip-label">ROUGE-2 F1</span>
-                              <span className="chip-val">{singleSummaryResult.evaluation?.rouge_scores?.rouge2?.f1 || "—"}</span>
+                              <span className="chip-val">{singleSummaryResult.evaluation?.rouge_scores?.rouge2?.f1 ?? "—"}</span>
                             </div>
                             <div className="metric-chip" title="ROUGE-L F1">
                               <span className="chip-label">ROUGE-L F1</span>
-                              <span className="chip-val">{singleSummaryResult.evaluation?.rouge_scores?.rougeL?.f1 || "—"}</span>
+                              <span className="chip-val">{singleSummaryResult.evaluation?.rouge_scores?.rougeL?.f1 ?? "—"}</span>
                             </div>
                             <div className="metric-chip" title="Generated summary word count">
                               <span className="chip-label">Output Words</span>
-                              <span className="chip-val">{singleSummaryResult.word_count} words</span>
+                              <span className="chip-val">{singleSummaryResult.word_count ?? "—"} words</span>
                             </div>
                             {singleSummaryResult.input_words_analyzed && (
                               <div className="metric-chip" title="Total document words ingested into model context">
@@ -1435,7 +1531,10 @@ function App() {
                                             {msg.referenced_chunks.map((ref, idx) => (
                                               <div key={idx} className="citation-snippet">
                                                 <div className="citation-header">
-                                                  <span className="citation-tag">Chunk #{ref.chunk_index}</span>
+                                                  <span className="citation-tag">
+                                                    Chunk #{ref.chunk_index + 1}
+                                                    {ref.page_numbers?.length > 0 && ` • p. ${ref.page_numbers.join(", ")}`}
+                                                  </span>
                                                   <span className="similarity-tag">Similarity: {ref.similarity_score}</span>
                                                 </div>
                                                 <p className="citation-text">"{ref.preview}"</p>
@@ -1543,7 +1642,7 @@ function App() {
               <div className="feature-icon blue"><FileText size={22} /></div>
               <h3>Smart Summaries</h3>
               <p>
-                Generate high-quality abstractive summaries using Google FLAN-T5 or Meta BART.
+                Generate high-quality abstractive summaries using Google FLAN-T5, Meta BART, or Google LongT5.
               </p>
               <span className="card-click-hint">Click to generate summary →</span>
             </div>
